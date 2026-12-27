@@ -20,7 +20,8 @@ flowchart LR
 * **`ingest/`**:
   * `musicxml.py`: Full `.xml`, `.musicxml`, and `.mxl` parser covering polyphony, chords, grace notes, slurs, ties, articulations, ornaments, dynamics, hairpins, pedal, metronome, tempo words, and repeats.
   * `pdf_render.py`: PDF page rendering (`pypdfium2` or `pdftoppm`) and horizontal ink projection system strip cropping (`Pillow`).
-  * `omr.py`: Pluggable `homr` and `Audiveris` adapters plus `apply_vision_patch()` for applying structured Vision LLM or manual JSON corrections.
+  * `omr.py`: Pluggable `homr` and `Audiveris` adapters plus `apply_vision_patch()` for applying structured Vision LLM or manual JSON corrections (including part level instrument, transposition, and staff fixes).
+  * `vision_mistral.py`: Optional Pixtral / Mistral Vision API adapter (`MISTRAL_API_KEY`) using pure stdlib HTTP requests and JSON object mode to audit cropped system strips against a draft `ScoreIR`.
 * **`verify/`**:
   * `validator.py`: Deterministic checker for beat sums per voice and staff, tie chains, slur anchors, dynamic and hairpin bounds, repeat and volta sanity, instrument range, double accidentals, and large melodic leaps.
   * `audit_render.py`: Clean MusicXML round trip exporter and optional Verovio / MuseScore SVG page renderer.
@@ -29,7 +30,8 @@ flowchart LR
   * `dynamics.py`: Staff aware continuous dynamic planner mapping `ppp` through `fff`, `fp`, hairpins, and `cresc.`/`dim.` text into velocities and dense `CC11` / `CC1` curves, with non persistent onset spikes for `sf`, `sfz`, `fz`, `rf`, `rfz`, and `sffz`.
   * `tempo.py`: Tempo word parser, `rit.`/`rall.`/`accel.` stepped ramps, relative `meno mosso` / `più mosso` steps, negation guards (`sans ralentir`, `senza rit`), `a tempo` / `I° Tempo` restoration, and globally merged fermata holds.
   * `ornaments.py`: Key aware diatonic trills, acciaccaturas, appoggiaturas, turns, mordents, and arpeggiated chords.
-  * `performance.py`: Combines every expressive layer with articulation shaping, `slurred_to_next` legato overlap, `CC68`, `CC64` pedal, lyrics, breath gaps, concert pitch transposition, automatic channel allocation, and optional seeded humanization.
+  * `performance.py`: Combines every expressive layer with articulation shaping, `slurred_to_next` legato overlap, `CC68`, `CC64` pedal, lyrics, breath gaps, concert pitch transposition, automatic channel allocation, optional seeded humanization, and optional Timestral 5M curves.
+  * `timestral_curves.py`: Optional `mistralai/Timestral-5M` adapter generating bounded velocity, `CC11` / `CC1`, and micro timing rubato curves conditioned on normalized score covariates.
 * **`midi/`**:
   * `smf.py`: Pure stdlib SMF Format 1 binary writer, parser, inspector, lyric meta event encoder, and `verify_midi()` structural checker guaranteeing clean event ordering and zero unclosed notes.
   * `preview.py`: Optional FluidSynth WAV preview helper.
@@ -42,8 +44,9 @@ The core engine runs on Python 3.9 or newer using only the Python standard libra
 # Editable install with core only (zero external packages)
 pip install -e .
 
-# Or with optional extras for PDF rendering, neural OMR, and SVG verification
+# Or with optional extras for PDF rendering, neural OMR, SVG verification, and Timestral curves
 uv pip install -e ".[pdf,omr,render]"
+uv pip install -e ".[timestral]"
 ```
 
 You can also run directly without installing by setting `PYTHONPATH=src`.
@@ -66,7 +69,7 @@ PYTHONPATH=src python3 -m sheet2midi convert examples/piano_polyphonic.musicxml 
 
 ## CLI Reference
 
-* `sheet2midi convert <input> -o <output.mid> [--profile NAME] [--bpm FLOAT] [--humanize 0..1] [--ppq 960] [--strict] [--save-ir FILE]`
+* `sheet2midi convert <input> -o <output.mid> [--profile NAME] [--bpm FLOAT] [--humanize 0..1] [--ppq 960] [--strict] [--save-ir FILE] [--curve-model timestral-5m] [--curve-strength 0.5] [--curve-quantile 0.5] [--curve-device cpu]`
 * `sheet2midi validate <input> [--json]`
 * `sheet2midi inspect <file.mid> [--json]`
 * `sheet2midi doctor [--json]`
@@ -74,6 +77,7 @@ PYTHONPATH=src python3 -m sheet2midi convert examples/piano_polyphonic.musicxml 
 * `sheet2midi export-xml <input> -o <out.musicxml>`
 * `sheet2midi batch <input_dir> -o <output_dir> [--pattern "*.musicxml"] [--profile NAME] [--ppq 960] [--strict] [--report summary.json]`
 * `sheet2midi backtest [target] [--pattern "*.musicxml"] [--no-roundtrip] [--golden FILE] [--update-golden FILE] [--report FILE] [--json]`
+* `sheet2midi repair <score> --images <paths...> -o <out.json> [--model pixtral-large-latest] [--api-key KEY] [--save-patch FILE] [--max-passes 2] [--strips-per-call 4] [--json]`
 * `sheet2midi patch <score.json> --patch <patch.json> -o <out.json>`
 * `sheet2midi render-pdf <input.pdf> -o <out_dir> [--dpi 300] [--crop-systems]`
 * `sheet2midi omr <input> -o <out.json> [--backend auto|homr|audiveris] [--dpi 300]`

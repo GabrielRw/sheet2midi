@@ -11,6 +11,13 @@ from .omr import (
 )
 from .pdf_render import crop_system_strips, render_pdf_pages
 from .trompetbox import import_arban_dsl, import_charlier_js, import_clarke_json
+from .vision_mistral import (
+    DEFAULT_MISTRAL_VISION_MODEL,
+    build_repair_prompt,
+    encode_image_data_uri,
+    repair_score_with_mistral,
+    request_mistral_vision_patch,
+)
 
 __all__ = [
     "load_musicxml",
@@ -25,4 +32,9 @@ __all__ = [
     "detect_available_backends",
     "run_omr",
     "apply_vision_patch",
+    "DEFAULT_MISTRAL_VISION_MODEL",
+    "encode_image_data_uri",
+    "build_repair_prompt",
+    "request_mistral_vision_patch",
+    "repair_score_with_mistral",
 ]

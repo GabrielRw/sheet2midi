@@ -20,6 +20,13 @@ from .performance import (
 )
 from .tempo import TempoMap
 from .timeline import PlayNote, UnrolledMeasure, build_play_notes, unroll_part_measures
+from .timestral_curves import (
+    ExpressiveCurvePlan,
+    extract_score_covariates,
+    generate_timestral_curves,
+    load_timestral_forecaster,
+    resolve_timestral_model_id,
+)
 
 __all__ = [
     "DYNAMIC_LEVEL",
@@ -44,4 +51,9 @@ __all__ = [
     "RealizedTrack",
     "RealizedPerformance",
     "realize_score",
+    "ExpressiveCurvePlan",
+    "extract_score_covariates",
+    "generate_timestral_curves",
+    "load_timestral_forecaster",
+    "resolve_timestral_model_id",
 ]

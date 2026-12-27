@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import platform
 import shutil
 import sys
@@ -15,6 +16,7 @@ from .ingest.musicxml import load_musicxml
 from .ingest.omr import apply_vision_patch, detect_available_backends, run_omr
 from .ingest.pdf_render import crop_system_strips, render_pdf_pages
 from .ingest.trompetbox import import_charlier_js, import_clarke_json
+from .ingest.vision_mistral import DEFAULT_MISTRAL_VISION_MODEL, repair_score_with_mistral
 from .midi.smf import inspect_midi, verify_midi, write_midi
 from .profiles import PROFILES
 from .realize.performance import realize_score
@@ -60,6 +62,10 @@ def _cmd_convert(args: argparse.Namespace) -> int:
         profile_overrides=overrides,
         humanize=args.humanize,
         default_bpm=args.bpm,
+        curve_model=args.curve_model,
+        curve_strength=args.curve_strength,
+        curve_quantile=args.curve_quantile,
+        curve_device=args.curve_device,
     )
     out_path = Path(args.output)
     write_midi(perf, out_path)
@@ -169,11 +175,57 @@ def _cmd_omr(args: argparse.Namespace) -> int:
     return 0
 
 
+def _collect_image_paths(inputs: list[str]) -> list[Path]:
+    exts = {".png", ".jpg", ".jpeg", ".webp"}
+    paths: list[Path] = []
+    for raw in inputs:
+        p = Path(raw)
+        if p.is_dir():
+            paths.extend(sorted(c for c in p.iterdir() if c.is_file() and c.suffix.lower() in exts))
+        elif p.is_file():
+            paths.append(p)
+        else:
+            raise ValueError(f"Image path does not exist: {p}")
+    return paths
+
+
+def _cmd_repair(args: argparse.Namespace) -> int:
+    score = _load_any_score(Path(args.score))
+    images = _collect_image_paths(args.images)
+    repaired, summary = repair_score_with_mistral(
+        score,
+        images,
+        model=args.model,
+        api_key=args.api_key,
+        max_passes=args.max_passes,
+        strips_per_call=args.strips_per_call,
+    )
+    out_path = repaired.save_json(args.output)
+    if args.save_patch:
+        patch_path = Path(args.save_patch)
+        patch_path.parent.mkdir(parents=True, exist_ok=True)
+        patch_path.write_text(json.dumps(summary["merged_patch"], indent=2) + "\n", encoding="utf-8")
+    summary["output"] = str(out_path)
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(
+            f"Repaired {out_path} with {summary['model']} ({summary['passes_run']} pass(es), "
+            f"{summary['images_processed']} image(s)): errors {summary['before_errors']} -> {summary['after_errors']}, "
+            f"warnings {summary['before_warnings']} -> {summary['after_warnings']}."
+        )
+    return 0 if summary["after_errors"] == 0 else 1
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     omr_backends = detect_available_backends()
     has_pypdfium2 = importlib.util.find_spec("pypdfium2") is not None
     has_pillow = importlib.util.find_spec("PIL") is not None
     has_verovio_py = importlib.util.find_spec("verovio") is not None
+    has_numpy = importlib.util.find_spec("numpy") is not None
+    has_torch = importlib.util.find_spec("torch") is not None
+    has_timestral = importlib.util.find_spec("timestral") is not None
+    mistral_key_set = bool(os.environ.get("MISTRAL_API_KEY"))
     tools = {
         "pdftoppm": shutil.which("pdftoppm") is not None,
         "homr": "homr" in omr_backends,
@@ -190,8 +242,14 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             "pypdfium2": has_pypdfium2,
             "pillow": has_pillow,
             "verovio": has_verovio_py,
+            "numpy": has_numpy,
+            "torch": has_torch,
+            "timestral": has_timestral,
         },
         "cli_tools": tools,
+        "mistral_api_key_set": mistral_key_set,
+        "mistral_vision_ready": mistral_key_set,
+        "timestral_ready": has_timestral and has_torch,
         "pdf_render_ready": has_pypdfium2 or tools["pdftoppm"],
         "svg_audit_ready": has_verovio_py or tools["verovio_cli"] or tools["musescore"],
         "wav_preview_ready": tools["fluidsynth"],
@@ -201,6 +259,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     else:
         print(f"Python: {report['python']} (core ready: yes)")
         print(f"OMR backends: {', '.join(omr_backends) if omr_backends else 'none'}")
+        print(f"Mistral Vision repair: {'ready' if mistral_key_set else 'missing (set MISTRAL_API_KEY)'}")
+        print(f"Timestral 5M curves: {'ready' if report['timestral_ready'] else 'missing (install torch and timestral)'}")
         print(f"PDF rendering: {'ready' if report['pdf_render_ready'] else 'missing (install pypdfium2 or pdftoppm)'}")
         print(f"System cropping: {'ready' if has_pillow else 'missing (install Pillow)'}")
         print(f"SVG audit rendering: {'ready' if report['svg_audit_ready'] else 'missing (install verovio or MuseScore)'}")
@@ -410,6 +470,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_conv.add_argument("--save-ir", default=None, help="Optional path to save intermediate ScoreIR JSON.")
     p_conv.add_argument("--backend", default="auto", help="OMR backend for PDF/image input (auto, homr, audiveris).")
     p_conv.add_argument("--dpi", type=int, default=300, help="DPI when rendering PDF input.")
+    p_conv.add_argument("--curve-model", default=None, help="Optional expressive curve model (for example timestral-5m).")
+    p_conv.add_argument("--curve-strength", type=float, default=0.5, help="Expressive curve strength from 0.0 to 1.0.")
+    p_conv.add_argument("--curve-quantile", type=float, default=0.5, help="Timestral quantile from 0.01 to 0.99 (default 0.5).")
+    p_conv.add_argument("--curve-device", default="cpu", help="Device for Timestral inference (cpu or cuda).")
     p_conv.set_defaults(func=_cmd_convert)
 
     p_val = sub.add_parser("validate", help="Validate ScoreIR or MusicXML invariants.")
@@ -434,6 +498,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_patch.add_argument("--patch", required=True, help="Path to patch JSON.")
     p_patch.add_argument("-o", "--output", required=True, help="Output ScoreIR JSON path.")
     p_patch.set_defaults(func=_cmd_patch)
+
+    p_rep = sub.add_parser("repair", help="Audit and patch a draft ScoreIR using Pixtral / Mistral Vision.")
+    p_rep.add_argument("score", help="Input ScoreIR JSON or MusicXML/MXL file.")
+    p_rep.add_argument("--images", nargs="+", required=True, help="One or more page/strip image paths or directories.")
+    p_rep.add_argument("-o", "--output", required=True, help="Output repaired ScoreIR JSON path.")
+    p_rep.add_argument("--model", default=DEFAULT_MISTRAL_VISION_MODEL, help="Mistral Vision model name.")
+    p_rep.add_argument("--api-key", default=None, help="Optional Mistral API key (defaults to MISTRAL_API_KEY env).")
+    p_rep.add_argument("--save-patch", default=None, help="Optional path to save merged patch JSON.")
+    p_rep.add_argument("--max-passes", type=int, default=2, help="Maximum Vision repair passes (default 2).")
+    p_rep.add_argument("--strips-per-call", type=int, default=4, help="Images sent per Vision API call (default 4).")
+    p_rep.add_argument("--json", action="store_true", help="Emit JSON summary to stdout.")
+    p_rep.set_defaults(func=_cmd_repair)
 
     p_rpdf = sub.add_parser("render-pdf", help="Render PDF pages to PNG and optionally crop system strips.")
     p_rpdf.add_argument("input", help="Input PDF path.")

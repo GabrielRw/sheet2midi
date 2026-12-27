@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 from fractions import Fraction
+from typing import Any
 
 from ..profiles import InstrumentProfile, resolve_profile
 from ..schema import Part, ScoreIR
@@ -12,6 +13,11 @@ from .dynamics import DynamicCurvePlanner, level_to_cc, level_to_velocity
 from .ornaments import expand_arpeggio, expand_graces, expand_mordent, expand_trill, expand_turn
 from .tempo import TempoMap
 from .timeline import UnrolledMeasure, build_play_notes, unroll_part_measures
+from .timestral_curves import (
+    ExpressiveCurvePlan,
+    generate_timestral_curves,
+    load_timestral_forecaster,
+)
 
 
 @dataclass
@@ -136,6 +142,7 @@ def _realize_part(
     humanize: float,
     channel: int,
     profile_overridden: bool = False,
+    curve_plan: ExpressiveCurvePlan | None = None,
 ) -> RealizedTrack:
     if profile_overridden:
         program = profile.gm_program
@@ -222,6 +229,8 @@ def _realize_part(
         arts_low = {a.lower() for a in pn.articulations}
         if pn.slurred_from_prev and "accent" not in arts_low and "marcato" not in arts_low:
             vel_delta -= 4
+        if curve_plan is not None:
+            vel_delta += curve_plan.velocity_delta_at(onset_q)
 
         # Optional keyswitch before note onset
         if profile.keyswitches:
@@ -316,6 +325,11 @@ def _realize_part(
                 t_on = max(0, t_on + t_shift)
                 t_off = max(t_on + 12, t_off + t_shift)
 
+            if curve_plan is not None and not is_ornamented:
+                c_shift = curve_plan.timing_tick_delta_at(o_on, ppq)
+                t_on = max(0, t_on + c_shift)
+                t_off = max(t_on + 12, t_off + c_shift)
+
             track.notes.append(
                 RealizedNote(
                     tick_on=t_on,
@@ -328,7 +342,11 @@ def _realize_part(
 
         # Sample continuous CC dynamics across the note
         cc_samples = dyn_planner.sample_note_cc(main_onset_q, main_onset_q + main_dur_q, sustained=profile.sustained)
+        if curve_plan is not None and not cc_samples and (profile.sustained or main_dur_q >= Fraction(1, 2)):
+            cc_samples = [(main_onset_q, level_to_cc(dyn_planner.level_at(main_onset_q)))]
         for sample_q, cc_val in cc_samples:
+            if curve_plan is not None:
+                cc_val = max(1, min(127, cc_val + curve_plan.cc_delta_at(sample_q)))
             tick = _q_to_tick(sample_q, ppq)
             for cc_num in profile.cc_dynamics:
                 if abs(cc_val - last_cc.get(cc_num, -10)) >= 2:
@@ -345,6 +363,11 @@ def realize_score(
     humanize: float = 0.0,
     seed: int = 42,
     default_bpm: float | None = None,
+    curve_model: str | None = None,
+    curve_strength: float = 0.5,
+    curve_quantile: float = 0.5,
+    curve_device: str = "cpu",
+    curve_forecaster: Any = None,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
     if not score.parts:
@@ -397,6 +420,11 @@ def realize_score(
     tracks: list[RealizedTrack] = []
     max_tick = _q_to_tick(tempo_map.total_quarters, ppq)
 
+    active_forecaster = curve_forecaster
+    use_curve_model = curve_model is not None or curve_forecaster is not None
+    if use_curve_model and active_forecaster is None:
+        active_forecaster = load_timestral_forecaster(curve_model or "timestral-5m", device=curve_device)
+
     for idx, (part, unrolled, play_notes, slur_spans) in enumerate(prepared):
         pref_ch = max(0, min(15, part.midi_channel))
         if pref_ch != 9 and pref_ch not in used_channels:
@@ -409,6 +437,20 @@ def realize_score(
         profile_overridden = part.id in overrides or "*" in overrides
         prof_name = overrides.get(part.id) or overrides.get("*") or part.instrument
         profile = resolve_profile(prof_name)
+        curve_plan: ExpressiveCurvePlan | None = None
+        if use_curve_model:
+            part_dyn = DynamicCurvePlanner(part, unrolled, default_dynamic="mf")
+            curve_plan = generate_timestral_curves(
+                play_notes,
+                slur_spans,
+                part_dyn,
+                tempo_map.total_quarters,
+                model_name=curve_model or "timestral-5m",
+                strength=curve_strength,
+                quantile=curve_quantile,
+                device=curve_device,
+                forecaster=active_forecaster,
+            )
         track = _realize_part(
             part,
             profile,
@@ -421,6 +463,7 @@ def realize_score(
             humanize,
             channel=channel,
             profile_overridden=profile_overridden,
+            curve_plan=curve_plan,
         )
         if track.notes:
             max_tick = max(max_tick, max(n.tick_off for n in track.notes))

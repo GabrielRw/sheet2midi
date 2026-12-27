@@ -2,6 +2,16 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.3.0 (2026-12-27)
+
+### Added
+
+* Optional Pixtral / Mistral Vision repair module (`sheet2midi.ingest.vision_mistral`) using pure stdlib HTTP requests and JSON object mode to audit cropped system strips against a draft `ScoreIR`.
+* `sheet2midi repair` CLI subcommand supporting multi pass auditing, image batching, `--save-patch`, and part level corrections (`instrument`, `transpose_semitones`, `midi_program`, `staves`) inside `apply_vision_patch()`.
+* Optional Timestral 5M expressive curve generator (`sheet2midi.realize.timestral_curves`) extracting 5 normalized score covariates and generating bounded velocity, CC, and rubato curves with quantile support.
+* `--curve-model`, `--curve-strength`, `--curve-quantile`, and `--curve-device` flags on `sheet2midi convert`, plus optional `timestral` extra in `pyproject.toml`.
+* Extended `sheet2midi doctor` to report `numpy`, `torch`, `timestral`, and `mistral_api_key_set`.
+
 ## 0.2.0 (2026-12-27)
 
 ### Added

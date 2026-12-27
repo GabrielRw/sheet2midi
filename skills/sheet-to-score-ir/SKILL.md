@@ -33,7 +33,9 @@ Use this workflow whenever digitizing a PDF, image scan, or digital score into c
      * Tempo change word (`Allegro`, `rit.`, `rall.`, `stringendo`, `a tempo`)
      * Repeat barlines, voltas, `da_capo`, `dal_segno`, `fine`, `coda`, and key signature changes
      * Pedal events (`down`, `up`, `change`) for piano scores
-   * Write a structured patch JSON and apply it:
+   * For automated Vision repair using Pixtral / Mistral Vision (requires `MISTRAL_API_KEY`):
+     `sheet2midi repair work/draft.json --images work/pages/strips -o work/score.json --save-patch work/patch.json --max-passes 2`
+   * Or write a structured patch JSON manually and apply it:
      `sheet2midi patch work/draft.json --patch work/patch.json -o work/score.json`
    * Patch schema example matching `apply_vision_patch()`:
 

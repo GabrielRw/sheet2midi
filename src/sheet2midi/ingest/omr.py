@@ -153,6 +153,14 @@ def apply_vision_patch(score: ScoreIR, patch: dict[str, Any]) -> ScoreIR:
         if pid not in parts_by_id:
             continue
         part = parts_by_id[pid]
+        if "instrument" in p_patch:
+            part.instrument = str(p_patch["instrument"])
+        if "transpose_semitones" in p_patch:
+            part.transpose_semitones = int(p_patch["transpose_semitones"])
+        if "midi_program" in p_patch:
+            part.midi_program = int(p_patch["midi_program"])
+        if "staves" in p_patch:
+            part.staves = max(1, int(p_patch["staves"]))
         measures_by_num = {m.number: m for m in part.measures}
         events_by_id = {ev.id: ev for m in part.measures for ev in m.events}
 
