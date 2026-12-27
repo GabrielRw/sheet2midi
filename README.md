@@ -1,12 +1,12 @@
 # sheet2midi
 
-Convert any sheet music (PDF, scanned images, MusicXML, MXL, or TrompetBox catalogs) into expressive SMF Type 1 rich MIDI using exact rational timing and zero mandatory external dependencies in the core package.
+Convert any sheet music (PDF, scanned images, MusicXML, or MXL) into expressive SMF Type 1 rich MIDI using exact rational timing and zero mandatory external dependencies in the core package.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    A["Input Score (PDF, PNG, MusicXML, MXL, TrompetBox)"] --> B["Ingest Layer (OMR, Parser, Vision Patch)"]
+    A["Input Score (PDF, PNG, MusicXML, MXL)"] --> B["Ingest Layer (OMR, Parser, Vision Patch)"]
     B --> C["Universal ScoreIR (Exact Fractions, Multi Staff, Expressive Layers)"]
     C --> D["Validator and Audit Renderer (Invariants, MusicXML Round Trip)"]
     D --> E["Expressive Realizer (Repeats, Tempo, Dynamics, Ornaments, Articulations)"]
@@ -19,7 +19,6 @@ flowchart LR
 * **`profiles.py`**: Instrument and sound library profiles (`piano`, `trumpet_bb`, `trumpet_c`, `violin`, `viola`, `cello`, `flute`, `oboe`, `clarinet_bb`, `horn_f`, `trombone`, `guitar`, `choir`, `general`) plus custom JSON profile loading with optional keyswitches.
 * **`ingest/`**:
   * `musicxml.py`: Full `.xml`, `.musicxml`, and `.mxl` parser covering polyphony, chords, grace notes, slurs, ties, articulations, ornaments, dynamics, hairpins, pedal, metronome, tempo words, and repeats.
-  * `trompetbox.py`: Importers for TrompetBox `assets/clarke/exercises.json`, `assets/charlier-study*.js` / `charlier-studies-*.js`, and Arban DSL strings.
   * `pdf_render.py`: PDF page rendering (`pypdfium2` or `pdftoppm`) and horizontal ink projection system strip cropping (`Pillow`).
   * `omr.py`: Pluggable `homr` and `Audiveris` adapters plus `apply_vision_patch()` for applying structured Vision LLM or manual JSON corrections.
 * **`verify/`**:
@@ -74,8 +73,7 @@ PYTHONPATH=src python3 -m sheet2midi convert examples/piano_polyphonic.musicxml 
 * `sheet2midi profiles [--json]`
 * `sheet2midi export-xml <input> -o <out.musicxml>`
 * `sheet2midi batch <input_dir> -o <output_dir> [--pattern "*.musicxml"] [--profile NAME] [--ppq 960] [--strict] [--report summary.json]`
-* `sheet2midi backtest [target] [--pattern "*.musicxml"] [--no-roundtrip] [--golden FILE] [--update-golden FILE] [--trompetbox DIR] [--report FILE] [--json]`
-* `sheet2midi import-trompetbox --kind <clarke|charlier> --input <path> [--id KEY] -o <out.json>`
+* `sheet2midi backtest [target] [--pattern "*.musicxml"] [--no-roundtrip] [--golden FILE] [--update-golden FILE] [--report FILE] [--json]`
 * `sheet2midi patch <score.json> --patch <patch.json> -o <out.json>`
 * `sheet2midi render-pdf <input.pdf> -o <out_dir> [--dpi 300] [--crop-systems]`
 * `sheet2midi omr <input> -o <out.json> [--backend auto|homr|audiveris] [--dpi 300]`

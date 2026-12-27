@@ -1,6 +1,6 @@
 ---
 name: sheet-to-score-ir
-description: Convert any sheet music PDF, scan, MusicXML, or TrompetBox catalog entry into a verified ScoreIR JSON file with exact rational timing and expressive markings.
+description: Convert any sheet music PDF, scan, or MusicXML file into a verified ScoreIR JSON file with exact rational timing and expressive markings.
 ---
 
 # Sheet Music to ScoreIR Workflow
