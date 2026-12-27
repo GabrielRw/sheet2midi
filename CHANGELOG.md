@@ -2,6 +2,22 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.4.1 (2026-12-27)
+
+### Added
+
+* Style aware warm start seeding (`style_id` support in `build_expressive_seed()`), `context_anchor` rolling prior blending (`--curve-anchor`, default `0.65`), and gentle timing recentering in `generate_timestral_curves()`.
+* Real barline meter tracking via `TempoMap.measure_meters`, shared `derive_phrase_ranges()`, and `meter_weight_and_phase()` supporting simple and compound meters (`3/4`, `4/4`, `3/8`, `6/8`, `12/8`).
+* Chord onset grouping inside `align_score_to_performance()` and phrase aligned multi style synthesis inside `_synthesize_human_midi()`.
+* Channel balanced `CHANNEL_SCALES` loss weighting, Gaussian context noise (`--context-noise`), linear LR warmup (`--warmup-epochs`), early stopping (`--patience`), and dual balanced and raw pinball reporting in `evaluate_checkpoint()`.
+* Research report `docs/research/02-finetuning-iteration.md` covering the 35 etude held out evaluation and long horizon benchmarks.
+
+### Fixed
+
+* Eliminated long horizon rolling window variance collapse (`retention=0.01` to `1.26` velocity and `1.11` CC11 on 75 bar etudes).
+* Disabled mismatched upstream `symmetric_averaging=True` during `Timestral` inference and held out evaluation so both match direct `predict_block()` training.
+* Expanded `mask_q` to `(B, V, H, Q)` inside `musical_pinball_smoothness_loss()` so mean pinball loss divides by quantile count properly.
+
 ## 0.4.0 (2026-12-27)
 
 ### Added

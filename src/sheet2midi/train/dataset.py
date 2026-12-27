@@ -22,7 +22,9 @@ from ..realize.timestral_curves import (
     CATEGORICAL_COVARIATE_NAMES,
     CONTINUOUS_COVARIATE_NAMES,
     TARGET_CHANNEL_NAMES,
+    derive_phrase_ranges,
     extract_rich_covariates,
+    meter_weight_and_phase,
 )
 from ..schema import ScoreIR
 
@@ -252,51 +254,67 @@ def align_score_to_performance(
             for k, (i, _) in enumerate(matched_pairs)
         ]
 
-        # Estimate global linear tempo stretch factor from median local sec/quarter ratio
+        # Group matched score notes by onset so simultaneous chord tones never skew IOIs or local medians
+        onset_groups: list[list[int]] = []
+        for k in range(len(matched_pairs)):
+            if onset_groups and abs(score_on_q[k] - score_on_q[onset_groups[-1][0]]) <= 1e-4:
+                onset_groups[-1].append(k)
+            else:
+                onset_groups.append([k])
+
+        g_score_q = [score_on_q[g[0]] for g in onset_groups]
+        g_score_s = [score_on_s[g[0]] for g in onset_groups]
+        g_perf_s = [sum(perf_times_on[k] for k in g) / len(g) for g in onset_groups]
+        g_sec_per_q = [
+            max(0.15, sum(score_dur_s[k] / score_dur_q[k] for k in g) / len(g))
+            for g in onset_groups
+        ]
+
+        # Estimate global linear tempo stretch factor from median group sec/quarter ratio
         pair_ratios: list[float] = []
-        raw_log_iois: list[float] = []
-        for k in range(len(matched_pairs) - 1):
-            dq = score_on_q[k + 1] - score_on_q[k]
-            dt = perf_times_on[k + 1] - perf_times_on[k]
-            nom_dt = max(1e-4, score_on_s[k + 1] - score_on_s[k])
+        for gi in range(len(onset_groups) - 1):
+            dq = g_score_q[gi + 1] - g_score_q[gi]
+            dt = g_perf_s[gi + 1] - g_perf_s[gi]
+            nom_dt = max(1e-4, g_score_s[gi + 1] - g_score_s[gi])
             if dq > 0.05 and dt > 0.01:
                 pair_ratios.append(dt / nom_dt)
         global_scale = sorted(pair_ratios)[len(pair_ratios) // 2] if pair_ratios else 1.0
         global_scale = max(0.4, min(2.5, global_scale))
 
-        for k in range(len(matched_pairs) - 1):
-            dq = score_on_q[k + 1] - score_on_q[k]
-            dt = perf_times_on[k + 1] - perf_times_on[k]
-            nom_dt = max(1e-4, (score_on_s[k + 1] - score_on_s[k]) * global_scale)
+        for gi in range(len(onset_groups) - 1):
+            dq = g_score_q[gi + 1] - g_score_q[gi]
+            dt = g_perf_s[gi + 1] - g_perf_s[gi]
+            nom_dt = max(1e-4, (g_score_s[gi + 1] - g_score_s[gi]) * global_scale)
             if dq > 0.05 and dt > 0.01:
                 lr = _clamp(math.log(dt / nom_dt), -0.16, 0.16)
-                log_ioi_samples.append((score_on_q[k], lr))
-                raw_log_iois.append(lr)
+                log_ioi_samples.append((g_score_q[gi], lr))
 
-        # Compute timing deviation relative to globally scaled nominal onset
-        raw_dt_q: list[float] = []
-        for k, (si, pj) in enumerate(matched_pairs):
-            expected_s = score_on_s[k] * global_scale
-            sec_per_q = max(0.15, (score_dur_s[k] / score_dur_q[k]) * global_scale)
-            raw_dt_q.append((perf_times_on[k] - expected_s) / sec_per_q)
+        # Compute group timing deviation relative to globally scaled nominal onset
+        g_raw_dt_q: list[float] = []
+        for gi in range(len(onset_groups)):
+            expected_s = g_score_s[gi] * global_scale
+            sec_per_q = max(0.15, g_sec_per_q[gi] * global_scale)
+            g_raw_dt_q.append((g_perf_s[gi] - expected_s) / sec_per_q)
 
-        # Center timing residuals with a local median offset so macro rubato stays in log_ioi_ratio
-        for k, (si, pj) in enumerate(matched_pairs):
-            lo = max(0, k - 2)
-            hi = min(len(raw_dt_q), k + 3)
-            window = sorted(raw_dt_q[lo:hi])
+        # Center timing residuals with a local group median so macro rubato stays in log_ioi_ratio
+        for gi, group in enumerate(onset_groups):
+            lo = max(0, gi - 2)
+            hi = min(len(g_raw_dt_q), gi + 3)
+            window = sorted(g_raw_dt_q[lo:hi])
             local_med = window[len(window) // 2]
-            micro_q = _clamp(raw_dt_q[k] - local_med, -0.05, 0.05)
-            micro_samples.append((score_on_q[k], micro_q))
+            micro_q = _clamp(g_raw_dt_q[gi] - local_med, -0.05, 0.05)
+            micro_samples.append((g_score_q[gi], micro_q))
 
-            base_vel = level_to_velocity(dyn_planner.level_at(ordered_score[si].onset))
-            vel_norm = _clamp((int(perf_notes[pj]["velocity"]) - base_vel) / 14.0, -1.0, 1.0)
-            vel_samples.append((score_on_q[k], vel_norm))
+            for k in group:
+                si, pj = matched_pairs[k]
+                base_vel = level_to_velocity(dyn_planner.level_at(ordered_score[si].onset))
+                vel_norm = _clamp((int(perf_notes[pj]["velocity"]) - base_vel) / 14.0, -1.0, 1.0)
+                vel_samples.append((score_on_q[k], vel_norm))
 
-            actual_dur_s = max(0.02, perf_times_off[k] - perf_times_on[k])
-            nom_dur_s = max(0.03, score_dur_s[k] * global_scale * profile.default_gate)
-            art_ratio = _clamp(math.log(actual_dur_s / nom_dur_s), -0.25, 0.25)
-            art_samples.append((score_on_q[k], art_ratio))
+                actual_dur_s = max(0.02, perf_times_off[k] - perf_times_on[k])
+                nom_dur_s = max(0.03, score_dur_s[k] * global_scale * profile.default_gate)
+                art_ratio = _clamp(math.log(actual_dur_s / nom_dur_s), -0.25, 0.25)
+                art_samples.append((score_on_q[k], art_ratio))
 
     log_ioi_grid = _smooth_series(_interpolate_on_grid(log_ioi_samples, n_steps, step_f, 0.0), radius=1)
     micro_grid = _smooth_series(_interpolate_on_grid(micro_samples, n_steps, step_f, 0.0), radius=0)
@@ -488,50 +506,110 @@ def build_dataset_from_manifest(
     return summary
 
 
+def _phrase_pos_at(q: Fraction, phrase_ranges: list[tuple[Fraction, Fraction]]) -> float:
+    for ps, pe in phrase_ranges:
+        if ps <= q <= pe and pe > ps:
+            return float(q - ps) / float(pe - ps)
+    return 0.5
+
+
 def _synthesize_human_midi(
     score: ScoreIR,
     style_id: int,
     rng: random.Random,
     ppq: int = 960,
 ) -> bytes:
-    """Synthesize a realistic expressive performance MIDI in one of 3 distinct styles."""
+    """Synthesize a meter and phrase aware expressive performance MIDI in one of 3 distinct styles."""
     base_perf = realize_score(score, ppq=ppq)
-    if not base_perf.tracks:
+    if not base_perf.tracks or not score.parts:
         return write_midi(base_perf)
 
-    # Style profiles:
-    # 0: restrained classical, 1: lyrical romantic rubato, 2: crisp accented phrasing
-    rubato_gain = {0: 0.025, 1: 0.075, 2: 0.015}.get(style_id % 3, 0.03)
-    vel_gain = {0: 6.0, 1: 11.0, 2: 12.0}.get(style_id % 3, 8.0)
-    cc_gain = {0: 6.0, 1: 14.0, 2: 8.0}.get(style_id % 3, 9.0)
-    gate_bias = {0: 0.96, 1: 1.07, 2: 0.84}.get(style_id % 3, 1.0)
+    part = score.parts[0]
+    unrolled = unroll_part_measures(part.measures)
+    play_notes, slur_spans = build_play_notes(part, unrolled)
+    tempo_map = TempoMap(score, unrolled)
+    phrase_ranges = derive_phrase_ranges(play_notes, slur_spans, tempo_map.total_quarters)
+    measure_meters = tempo_map.measure_meters
+
+    # Distinct style profiles:
+    # 0: classical balanced, 1: romantic wide rubato + lush CC11 + legato, 2: baroque crisp detached + strong downbeats
+    s_idx = style_id % 3
+    rubato_gain = {0: 0.028, 1: 0.080, 2: 0.012}[s_idx]
+    leap_scale = {0: 1.0, 1: 1.35, 2: 0.70}[s_idx]
+    offbeat_push = {0: -8.0, 1: -12.0, 2: -6.0}[s_idx]
+    vel_gain = {0: 7.5, 1: 11.5, 2: 12.5}[s_idx]
+    beat_vel_weight = {0: 0.25, 1: 0.15, 2: 0.50}[s_idx]
+    cc_gain = {0: 7.5, 1: 15.0, 2: 6.5}[s_idx]
+    gate_bias = {0: 0.96, 1: 1.08, 2: 0.80}[s_idx]
 
     tr = base_perf.tracks[0]
-    pitches = [n.pitch for n in tr.notes]
+    ordered_notes = sorted(tr.notes, key=lambda x: (x.tick_on, x.pitch))
+    pitches = [n.pitch for n in ordered_notes]
     mean_p = sum(pitches) / len(pitches) if pitches else 60.0
+
+    # Group simultaneous notes so chord tones share timing shifts and leap intervals reflect voice motion
+    note_groups: list[list[RealizedNote]] = []
+    for n in ordered_notes:
+        if note_groups and abs(n.tick_on - note_groups[-1][0].tick_on) <= 2:
+            note_groups[-1].append(n)
+        else:
+            note_groups.append([n])
 
     new_notes: list[RealizedNote] = []
     drift_ticks = 0.0
-    for idx, n in enumerate(sorted(tr.notes, key=lambda x: (x.tick_on, x.pitch))):
-        q_pos = n.tick_on / ppq
-        phrase_phase = (q_pos % 8.0) / 8.0
-        arch = math.sin(math.pi * phrase_phase)
-        beat_accent = 1.0 if abs((q_pos % 4.0)) < 0.05 else (0.45 if abs((q_pos % 1.0)) < 0.05 else 0.0)
-        pitch_z = _clamp((n.pitch - mean_p) / 8.0, -1.5, 1.5)
+    prev_group_pitch = mean_p
+    meter_cursor = 0
 
-        local_rub = rubato_gain * (0.55 - arch) + rng.uniform(-0.008, 0.008)
-        drift_ticks = _clamp(drift_ticks * 0.86 + local_rub * ppq * 0.14, -44.0, 44.0)
-        shift = int(round(drift_ticks + rng.uniform(-6.0, 6.0)))
-        t_on = max(0, n.tick_on + shift)
-        raw_dur = max(24, n.tick_off - n.tick_on)
-        eff_gate = gate_bias * (1.0 + 0.06 * arch - 0.04 * beat_accent)
-        t_off = max(t_on + 16, t_on + int(round(raw_dur * eff_gate)))
+    for group in note_groups:
+        g_tick = group[0].tick_on
+        q_pos = Fraction(g_tick, ppq).limit_denominator(48)
+        phrase_phase = _phrase_pos_at(q_pos, phrase_ranges)
+        arch = math.sin(math.pi * _clamp(phrase_phase, 0.0, 1.0))
+        beat_accent, _, _, meter_cursor = meter_weight_and_phase(q_pos, measure_meters, meter_cursor)
+        is_on_beat = beat_accent > 0.0
 
-        v_delta = int(round(vel_gain * (0.45 * arch + 0.35 * pitch_z + 0.25 * beat_accent) + rng.uniform(-2.0, 2.0)))
-        vel = max(1, min(127, n.velocity + v_delta))
-        new_notes.append(RealizedNote(tick_on=t_on, tick_off=t_off, channel=n.channel, pitch=n.pitch, velocity=vel))
+        top_pitch = max(n.pitch for n in group)
+        interval_in = top_pitch - prev_group_pitch
+        pitch_z = _clamp((top_pitch - mean_p) / 8.0, -1.5, 1.5)
 
-    # Build rich CC11 contour so aligned performances include non NaN CC11 residuals
+        # Phrase end ritardando, melodic peak stretch, and smooth arch rubato
+        rit_term = 0.0
+        if phrase_phase > 0.75:
+            rit_term = rubato_gain * 1.45 * ((phrase_phase - 0.75) / 0.25)
+        peak_stretch = (rubato_gain * 0.65) if (arch > 0.75 and pitch_z > 0.5) else 0.0
+        local_rub = rubato_gain * (0.45 - arch) + rit_term + peak_stretch
+        drift_ticks = _clamp(drift_ticks * 0.84 + local_rub * ppq * 0.16, -42.0, 42.0)
+
+        # Predictable musical micro timing: agogic delay on upward leaps, forward push on weak offbeats
+        agogic = 0.0
+        if interval_in >= 4.0:
+            agogic = _clamp(10.0 + (interval_in - 4.0) * 1.5, 10.0, 22.0) * leap_scale
+        offbeat_dt = 0.0
+        if not is_on_beat:
+            offbeat_dt = offbeat_push * (0.7 + 0.3 * (1.0 - arch))
+        peak_micro = 9.0 * leap_scale if (arch > 0.75 and pitch_z > 0.5) else 0.0
+        micro_noise = rng.uniform(-1.5, 1.5)
+
+        shift = int(round(drift_ticks + agogic + offbeat_dt + peak_micro + micro_noise))
+        taper = 1.0 - 0.45 * ((phrase_phase - 0.75) / 0.25) if phrase_phase > 0.75 else 1.0
+
+        for n in group:
+            n_pitch_z = _clamp((n.pitch - mean_p) / 8.0, -1.5, 1.5)
+            t_on = max(0, n.tick_on + shift)
+            raw_dur = max(24, n.tick_off - n.tick_on)
+            eff_gate = gate_bias * (1.0 + 0.07 * arch - 0.05 * beat_accent + (0.04 if s_idx == 1 and interval_in >= 4.0 else 0.0))
+            t_off = max(t_on + 16, t_on + int(round(raw_dur * eff_gate)))
+
+            v_shape = (0.50 * arch * taper) + (0.35 * n_pitch_z) + (beat_vel_weight * beat_accent)
+            if interval_in >= 4.0:
+                v_shape += 0.20
+            v_delta = int(round(vel_gain * v_shape + rng.uniform(-1.0, 1.0)))
+            vel = max(1, min(127, n.velocity + v_delta))
+            new_notes.append(RealizedNote(tick_on=t_on, tick_off=t_off, channel=n.channel, pitch=n.pitch, velocity=vel))
+
+        prev_group_pitch = top_pitch
+
+    # Build rich CC11 contour tied to real score phrases and phrase end taper
     base_cc_map = {cc.tick: cc.value for cc in tr.ccs if cc.controller == 11}
     new_ccs: list[RealizedCC] = [cc for cc in tr.ccs if cc.controller != 11]
     step_ticks = max(120, ppq // 2)
@@ -539,9 +617,15 @@ def _synthesize_human_midi(
     for tick in range(0, max(step_ticks, base_perf.total_ticks + 1), step_ticks):
         if tick in base_cc_map:
             last_cc11 = base_cc_map[tick]
-        q_pos = tick / ppq
-        arch = math.sin(math.pi * ((q_pos % 8.0) / 8.0))
-        val = max(1, min(127, int(round(last_cc11 + cc_gain * (arch - 0.35) + rng.uniform(-1.0, 1.0)))))
+        q_pos = Fraction(tick, ppq).limit_denominator(48)
+        phrase_phase = _phrase_pos_at(q_pos, phrase_ranges)
+        arch = math.sin(math.pi * _clamp(phrase_phase, 0.0, 1.0))
+        taper = 1.0 - 0.55 * ((phrase_phase - 0.75) / 0.25) if phrase_phase > 0.75 else 1.0
+        if s_idx == 2:
+            contour = 0.6 if phrase_phase < 0.5 else -0.2
+        else:
+            contour = arch * taper - 0.35
+        val = max(1, min(127, int(round(last_cc11 + cc_gain * contour + rng.uniform(-0.8, 0.8)))))
         new_ccs.append(RealizedCC(tick=tick, channel=tr.channel, controller=11, value=val))
 
     tr.notes = new_notes

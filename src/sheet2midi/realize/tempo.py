@@ -69,12 +69,21 @@ class TempoMap:
         default_bpm: float | None = None,
     ) -> None:
         self.base_bpm = float(default_bpm) if default_bpm is not None else 100.0
-        # Map measure_number -> list of global_start offsets
+        # Map measure_number -> list of global_start offsets and preserve barline meter spans
         m_starts: dict[int, list[Fraction]] = {}
         m_lengths: dict[int, Fraction] = {}
+        self.measure_meters: list[tuple[Fraction, Fraction, int, int]] = []
         for um in unrolled:
             m_starts.setdefault(um.measure.number, []).append(um.global_start)
             m_lengths[um.measure.number] = um.length_quarters
+            self.measure_meters.append(
+                (
+                    um.global_start,
+                    um.global_start + um.length_quarters,
+                    um.time_signature.numerator,
+                    um.time_signature.denominator,
+                )
+            )
 
         total_q = unrolled[-1].global_start + unrolled[-1].length_quarters if unrolled else Fraction(4)
         self.total_quarters = total_q

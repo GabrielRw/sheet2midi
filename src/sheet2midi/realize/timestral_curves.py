@@ -28,6 +28,15 @@ TARGET_CHANNEL_NAMES: tuple[str, ...] = (
     "cc11_envelope_residual",
 )
 
+CHANNEL_SCALES: tuple[float, ...] = (0.16, 0.05, 1.0, 0.25, 1.0)
+CHANNEL_BOUNDS: tuple[tuple[float, float], ...] = (
+    (-0.16, 0.16),
+    (-0.05, 0.05),
+    (-1.0, 1.0),
+    (-0.25, 0.25),
+    (-1.0, 1.0),
+)
+
 CONTINUOUS_COVARIATE_NAMES: tuple[str, ...] = (
     "pitch_norm",
     "interval_in",
@@ -205,6 +214,81 @@ def _harmonic_tension(midi: int, fifths: int) -> float:
     return _PC_TENSION[rel_pc]
 
 
+def derive_phrase_ranges(
+    play_notes: list[PlayNote],
+    slur_spans: list[tuple[Fraction, Fraction]],
+    total_quarters: Fraction,
+    step: Fraction = Fraction(1, 2),
+) -> list[tuple[Fraction, Fraction]]:
+    """Derive phrase ranges from merged slurs, breath marks, or rests >= 0.5 quarters."""
+    ordered_notes = sorted(play_notes, key=lambda n: n.onset)
+    phrase_ranges: list[tuple[Fraction, Fraction]] = []
+    if slur_spans:
+        merged_slurs: list[tuple[Fraction, Fraction]] = []
+        for s_q, e_q in sorted(slur_spans, key=lambda x: x[0]):
+            if merged_slurs and s_q <= merged_slurs[-1][1] + Fraction(1, 8):
+                merged_slurs[-1] = (merged_slurs[-1][0], max(merged_slurs[-1][1], e_q))
+            else:
+                merged_slurs.append((s_q, e_q))
+        phrase_ranges.extend(merged_slurs)
+    elif ordered_notes:
+        p_start = ordered_notes[0].onset
+        prev_end = ordered_notes[0].onset + ordered_notes[0].duration
+        for n in ordered_notes[1:]:
+            if n.onset - prev_end >= Fraction(1, 2):
+                phrase_ranges.append((p_start, prev_end))
+                p_start = n.onset
+            prev_end = max(prev_end, n.onset + n.duration)
+            if n.breath_after:
+                phrase_ranges.append((p_start, prev_end))
+                p_start = prev_end
+        phrase_ranges.append((p_start, prev_end))
+    if not phrase_ranges:
+        phrase_ranges.append((Fraction(0), max(total_quarters, step)))
+    return phrase_ranges
+
+
+def meter_weight_and_phase(
+    q: Fraction,
+    measure_meters: list[tuple[Fraction, Fraction, int, int]] | None,
+    cursor: int = 0,
+) -> tuple[float, float, float, int]:
+    """Return (metrical_weight, beat_sin, beat_cos, updated_cursor) using real barline meters."""
+    if measure_meters:
+        idx = max(0, min(len(measure_meters) - 1, cursor))
+        while idx + 1 < len(measure_meters) and measure_meters[idx][1] <= q:
+            idx += 1
+        m_start, m_end, num, den = measure_meters[idx]
+        m_len = max(Fraction(1, 4), m_end - m_start)
+        rel_q = max(Fraction(0), q - m_start)
+        frac = float(rel_q / m_len)
+        phase = 2.0 * math.pi * (frac % 1.0)
+        # Compound meters (6/8, 9/8, 12/8) accent dotted quarters; simple meters accent beats
+        is_compound = den == 8 and num in (6, 9, 12)
+        beat_unit_q = Fraction(3, 2) if is_compound else Fraction(4, max(1, den))
+        if rel_q == 0:
+            mw = 1.0
+        elif num in (4, 12) and abs(frac - 0.5) < 1e-4:
+            mw = 0.72
+        elif (rel_q % beat_unit_q) == 0:
+            mw = 0.45
+        else:
+            mw = 0.0
+        return mw, math.sin(phase), math.cos(phase), idx
+
+    beat_mod = q % Fraction(4)
+    if beat_mod == 0:
+        mw = 1.0
+    elif beat_mod == Fraction(2):
+        mw = 0.7
+    elif q.denominator == 1:
+        mw = 0.45
+    else:
+        mw = 0.0
+    phase = 2.0 * math.pi * (float(beat_mod) / 4.0)
+    return mw, math.sin(phase), math.cos(phase), 0
+
+
 def extract_rich_covariates(
     play_notes: list[PlayNote],
     slur_spans: list[tuple[Fraction, Fraction]],
@@ -230,30 +314,9 @@ def extract_rich_covariates(
         mean_midi = 60.0
         std_midi = 6.0
 
-    # Derive phrase boundaries from breath marks, rests >= 0.5q, or slur spans
-    phrase_ranges: list[tuple[Fraction, Fraction]] = []
-    if slur_spans:
-        merged_slurs: list[tuple[Fraction, Fraction]] = []
-        for s_q, e_q in sorted(slur_spans, key=lambda x: x[0]):
-            if merged_slurs and s_q <= merged_slurs[-1][1] + Fraction(1, 8):
-                merged_slurs[-1] = (merged_slurs[-1][0], max(merged_slurs[-1][1], e_q))
-            else:
-                merged_slurs.append((s_q, e_q))
-        phrase_ranges.extend(merged_slurs)
-    elif ordered_notes:
-        p_start = ordered_notes[0].onset
-        prev_end = ordered_notes[0].onset + ordered_notes[0].duration
-        for n in ordered_notes[1:]:
-            if n.onset - prev_end >= Fraction(1, 2):
-                phrase_ranges.append((p_start, prev_end))
-                p_start = n.onset
-            prev_end = max(prev_end, n.onset + n.duration)
-            if n.breath_after:
-                phrase_ranges.append((p_start, prev_end))
-                p_start = prev_end
-        phrase_ranges.append((p_start, prev_end))
-    if not phrase_ranges:
-        phrase_ranges.append((Fraction(0), max(total_quarters, step)))
+    phrase_ranges = derive_phrase_ranges(play_notes, slur_spans, total_quarters, step)
+    measure_meters = getattr(tempo_source, "measure_meters", None)
+    meter_cursor = 0
 
     fam_code = float(_INSTRUMENT_FAMILY_CODES.get(instrument.strip().lower(), 0))
     style_code = float(max(0, int(style_id)))
@@ -338,19 +401,11 @@ def extract_rich_covariates(
                 arch_val = max(arch_val, math.sin(math.pi * pos))
         slur_arch.append(arch_val)
 
-        # Metrical weight and beat phase
-        beat_mod = q % Fraction(4)
-        if beat_mod == 0:
-            metrical_weight.append(1.0)
-        elif beat_mod == Fraction(2):
-            metrical_weight.append(0.7)
-        elif q.denominator == 1:
-            metrical_weight.append(0.45)
-        else:
-            metrical_weight.append(0.0)
-        phase = 2.0 * math.pi * (float(beat_mod) / 4.0)
-        beat_sin.append(math.sin(phase))
-        beat_cos.append(math.cos(phase))
+        # Meter aware weight and beat phase from actual barline time signatures
+        mw_val, b_sin, b_cos, meter_cursor = meter_weight_and_phase(q, measure_meters, meter_cursor)
+        metrical_weight.append(mw_val)
+        beat_sin.append(b_sin)
+        beat_cos.append(b_cos)
 
         dyn_val = _clamp((dyn_planner.level_at(q) - 3.5) / 3.5, -1.0, 1.0)
         target_dyn.append(dyn_val)
@@ -403,8 +458,8 @@ def extract_score_covariates(
     return [continuous[0], continuous[1], continuous[7], continuous[6], continuous[8]]
 
 
-def build_expressive_seed(covariates: list[list[float]], seed_len: int) -> list[list[float]]:
-    """Build a 5 channel warm start residual seed aligned with target target channels."""
+def build_expressive_seed(covariates: list[list[float]], seed_len: int, style_id: int = 0) -> list[list[float]]:
+    """Build a style aware 5 channel warm start residual seed aligned with target channels."""
     total_len = min(len(covariates[0]), max(1, seed_len))
     if len(covariates) >= 14:
         pitch_norm = covariates[0]
@@ -423,6 +478,35 @@ def build_expressive_seed(covariates: list[list[float]], seed_len: int) -> list[
         dyn_slope = [0.0] * len(pitch_norm)
         harm_tension = [0.0] * len(pitch_norm)
 
+    s_idx = int(style_id) % 3
+    if s_idx == 1:
+        # Romantic: wider rubato, lush CC11 arch, legato articulation bias, warmer velocity
+        ioi_gain = 1.6
+        vel_mw_w = 0.25
+        vel_arch_w = 0.40
+        vel_bias = 0.08
+        art_bias = 0.12
+        cc_arch_w = 0.45
+        cc_bias = 0.15
+    elif s_idx == 2:
+        # Baroque: tighter rubato, crisp detached articulation, strong downbeat accents
+        ioi_gain = 0.5
+        vel_mw_w = 0.45
+        vel_arch_w = 0.25
+        vel_bias = 0.05
+        art_bias = -0.14
+        cc_arch_w = 0.30
+        cc_bias = 0.0
+    else:
+        # Classical: balanced baseline phrasing
+        ioi_gain = 1.0
+        vel_mw_w = 0.25
+        vel_arch_w = 0.30
+        vel_bias = 0.0
+        art_bias = 0.0
+        cc_arch_w = 0.35
+        cc_bias = 0.0
+
     log_ioi_seed: list[float] = []
     micro_seed: list[float] = []
     vel_seed: list[float] = []
@@ -432,7 +516,7 @@ def build_expressive_seed(covariates: list[list[float]], seed_len: int) -> list[
     for i in range(total_len):
         p_arch = math.sin(math.pi * _clamp(phrase_pos[i], 0.0, 1.0))
         log_ioi_val = _clamp(
-            0.05 * (0.5 - p_arch) + 0.04 * harm_tension[i] - 0.03 * metrical_weight[i],
+            ioi_gain * (0.05 * (0.5 - p_arch) + 0.04 * harm_tension[i] - 0.03 * metrical_weight[i]),
             -0.16,
             0.16,
         )
@@ -442,17 +526,17 @@ def build_expressive_seed(covariates: list[list[float]], seed_len: int) -> list[
             0.05,
         )
         vel_val = _clamp(
-            0.30 * pitch_norm[i] + 0.25 * metrical_weight[i] + 0.30 * slur_arch[i] + 0.20 * interval_in[i],
+            0.30 * pitch_norm[i] + vel_mw_w * metrical_weight[i] + vel_arch_w * slur_arch[i] + 0.20 * interval_in[i] + vel_bias,
             -1.0,
             1.0,
         )
         art_val = _clamp(
-            0.12 * slur_arch[i] - 0.06 * metrical_weight[i],
+            0.12 * slur_arch[i] - 0.06 * metrical_weight[i] + art_bias,
             -0.25,
             0.25,
         )
         cc_val = _clamp(
-            0.35 * slur_arch[i] + 0.30 * pitch_norm[i] + 0.40 * dyn_slope[i] + 0.15 * harm_tension[i],
+            cc_arch_w * slur_arch[i] + 0.30 * pitch_norm[i] + 0.40 * dyn_slope[i] + 0.15 * harm_tension[i] + cc_bias,
             -1.0,
             1.0,
         )
@@ -539,6 +623,8 @@ def _forecast_window(
         }
         if "categorical_known_covariates" in sig.parameters:
             kwargs["categorical_known_covariates"] = _as_float32_array([cov_cat_full])
+        if "symmetric_averaging" in sig.parameters:
+            kwargs["symmetric_averaging"] = False
         if "clip_nonnegative" in sig.parameters:
             kwargs["clip_nonnegative"] = False
         fc_obj = model.forecast(context_payload, **kwargs)
@@ -594,11 +680,14 @@ def generate_timestral_curves(
     window_context: int = 48,
     window_horizon: int = 24,
     window_stride: int = 12,
+    context_anchor: float = 0.65,
+    use_phrase_recenter: bool = True,
 ) -> ExpressiveCurvePlan:
     """Generate bounded 5 channel expressive curves using rolling phrase windows."""
     model_id = resolve_timestral_model_id(model_name)
     clamped_strength = _clamp(float(strength), 0.0, 1.0)
     clamped_q = _clamp(float(quantile), 0.01, 0.99)
+    anchor = _clamp(float(context_anchor), 0.0, 1.0)
     cov_cont, cov_cat = extract_rich_covariates(
         play_notes,
         slur_spans,
@@ -611,12 +700,13 @@ def generate_timestral_curves(
     )
     total_len = len(cov_cont[0])
     init_ctx = min(window_context, max(4, min(32, total_len // 2)))
-    seed_5ch = build_expressive_seed(cov_cont, init_ctx)
+    # Precompute full score expressive prior so rolling windows never collapse into damped self feedback
+    full_seed = build_expressive_seed(cov_cont, total_len, style_id=style_id)
     model = forecaster if forecaster is not None else load_timestral_forecaster(model_id, device=device)
     sig = inspect.signature(model.forecast)
 
-    # Rolling buffer with raised cosine overlap blending prevents horizon variance collapse
-    running: list[list[float]] = [list(ch) for ch in seed_5ch]
+    # Rolling buffer with raised cosine overlap blending prevents horizon boundary jumps
+    running: list[list[float]] = [list(ch[:init_ctx]) for ch in full_seed]
     pos = init_ctx
     win_count = 0
     w_ctx_max = max(4, int(window_context))
@@ -625,7 +715,21 @@ def generate_timestral_curves(
 
     while pos < total_len:
         cur_ctx_start = max(0, pos - w_ctx_max)
-        ctx_slice = [ch[cur_ctx_start:pos] for ch in running]
+        ctx_len = pos - cur_ctx_start
+        ctx_slice: list[list[float]] = []
+        for ch_idx in range(5):
+            lo, hi = CHANNEL_BOUNDS[ch_idx]
+            ctx_slice.append(
+                [
+                    _clamp(
+                        anchor * full_seed[ch_idx][cur_ctx_start + k]
+                        + (1.0 - anchor) * running[ch_idx][cur_ctx_start + k],
+                        lo,
+                        hi,
+                    )
+                    for k in range(ctx_len)
+                ]
+            )
         pred_len = min(w_hor_max, total_len - pos)
         cont_slice = [c[cur_ctx_start:pos + pred_len] for c in cov_cont]
         cat_slice = [c[cur_ctx_start:pos + pred_len] for c in cov_cat]
@@ -633,23 +737,18 @@ def generate_timestral_curves(
         win_pred = _forecast_window(model, sig, ctx_slice, cont_slice, cat_slice, pred_len, clamped_q)
         win_count += 1
 
-        # Add gentle covariate anchor only for unblended raw zero shot predictions
+        # Keep timing channels gently centered around local phrase prior without erasing style biases
         anchored: list[list[float]] = []
         for ch_idx in range(5):
-            ch_vals: list[float] = []
-            for p_i, p_val in enumerate(win_pred[ch_idx]):
-                g_i = min(total_len - 1, pos + p_i)
-                if ch_idx == 0:
-                    ch_vals.append(_clamp(p_val, -0.16, 0.16))
-                elif ch_idx == 1:
-                    ch_vals.append(_clamp(p_val, -0.05, 0.05))
-                elif ch_idx == 2:
-                    ch_vals.append(_clamp(p_val, -1.0, 1.0))
-                elif ch_idx == 3:
-                    ch_vals.append(_clamp(p_val, -0.25, 0.25))
-                else:
-                    ch_vals.append(_clamp(p_val, -1.0, 1.0))
-            anchored.append(ch_vals)
+            lo, hi = CHANNEL_BOUNDS[ch_idx]
+            raw_vals = list(win_pred[ch_idx])
+            dc_shift = 0.0
+            if use_phrase_recenter and ch_idx in (0, 1) and len(raw_vals) >= 4:
+                pred_mean = sum(raw_vals) / len(raw_vals)
+                seed_seg = full_seed[ch_idx][pos:min(total_len, pos + pred_len)]
+                seed_mean = (sum(seed_seg) / len(seed_seg)) if seed_seg else 0.0
+                dc_shift = 0.5 * (pred_mean - seed_mean)
+            anchored.append([_clamp(p_val - dc_shift, lo, hi) for p_val in raw_vals])
 
         cur_len = len(running[0])
         if cur_len > pos:

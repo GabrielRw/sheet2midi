@@ -34,7 +34,7 @@ def _std(vals: Sequence[float]) -> float:
     return (sum((v - m) ** 2 for v in vals) / len(vals)) ** 0.5
 
 
-def _eval_score(path: pathlib.Path, model: object, model_name: str, strength: float) -> None:
+def _eval_score(path: pathlib.Path, model: object, model_name: str, strength: float, anchor: float, style_id: int) -> None:
     score = _load_score(path)
     print(f"\n================ {path.name} ================")
 
@@ -68,21 +68,31 @@ def _eval_score(path: pathlib.Path, model: object, model_name: str, strength: fl
         quantile=0.5,
         forecaster=model,
         instrument=p0.instrument,
+        style_id=style_id,
         tempo_source=tmap,
+        context_anchor=anchor,
     )
     tp_ms = (time.perf_counter() - tp0) * 1000.0
     n = len(plan.velocity_offsets)
+    init_ctx = min(48, max(4, min(32, n // 2)))
     half = max(1, n // 2)
+    mid_post = init_ctx + max(1, (n - init_ctx) // 2)
     h1_vel = _std(plan.velocity_offsets[:half])
     h2_vel = _std(plan.velocity_offsets[half:])
     vel_ret = (h2_vel / h1_vel) if h1_vel > 1e-6 else 1.0
+    p1_vel = _std(plan.velocity_offsets[init_ctx:mid_post])
+    p2_vel = _std(plan.velocity_offsets[mid_post:])
+    vel_post_ret = (p2_vel / p1_vel) if p1_vel > 1e-6 else 1.0
     h1_cc = _std(plan.cc_offsets[:half])
     h2_cc = _std(plan.cc_offsets[half:])
     cc_ret = (h2_cc / h1_cc) if h1_cc > 1e-6 else 1.0
+    p1_cc = _std(plan.cc_offsets[init_ctx:mid_post])
+    p2_cc = _std(plan.cc_offsets[mid_post:])
+    cc_post_ret = (p2_cc / p1_cc) if p1_cc > 1e-6 else 1.0
     print(
         f"ROLLING PLAN (steps={n}, windows={plan.window_count}, infer={tp_ms:.1f}ms): "
-        f"vel_std h1={h1_vel:.2f} h2={h2_vel:.2f} retention={vel_ret:.2f} | "
-        f"cc_std h1={h1_cc:.2f} h2={h2_cc:.2f} retention={cc_ret:.2f} | "
+        f"vel_std h1={h1_vel:.2f} h2={h2_vel:.2f} ret={vel_ret:.2f} post_ret={vel_post_ret:.2f} | "
+        f"cc_std h1={h1_cc:.2f} h2={h2_cc:.2f} ret={cc_ret:.2f} post_ret={cc_post_ret:.2f} | "
         f"log_ioi_std={_std(plan.log_ioi_ratios):.4f} art_std={_std(plan.articulation_scales):.4f}"
     )
 
@@ -94,6 +104,8 @@ def _eval_score(path: pathlib.Path, model: object, model_name: str, strength: fl
             curve_model=model_name,
             curve_strength=strength,
             curve_quantile=q,
+            curve_style_id=style_id,
+            curve_anchor=anchor,
             curve_forecaster=model,
         )
         tm_ms = (time.perf_counter() - tt0) * 1000.0
@@ -122,6 +134,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--model", default="timestral-5m", help="Timestral alias or local checkpoint path.")
     parser.add_argument("--device", default="cpu", help="Inference device (cpu, mps, cuda).")
     parser.add_argument("--strength", type=float, default=0.6, help="Curve strength from 0.0 to 1.0.")
+    parser.add_argument("--anchor", type=float, default=0.65, help="Context anchor blend (0.0 to 1.0).")
+    parser.add_argument("--style", type=int, default=0, help="Performer style ID.")
     args = parser.parse_args(argv)
 
     paths = (
@@ -142,7 +156,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     for p in paths:
-        _eval_score(p, model, args.model, args.strength)
+        _eval_score(p, model, args.model, args.strength, args.anchor, args.style)
     return 0
 
 

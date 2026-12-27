@@ -69,6 +69,7 @@ def _cmd_convert(args: argparse.Namespace) -> int:
         curve_quantile=args.curve_quantile,
         curve_device=args.curve_device,
         curve_style_id=args.curve_style,
+        curve_anchor=args.curve_anchor,
     )
     out_path = Path(args.output)
     write_midi(perf, out_path)
@@ -276,6 +277,9 @@ def _cmd_finetune(args: argparse.Namespace) -> int:
         weight_decay=args.weight_decay,
         smooth_weight=args.smooth_weight,
         style_dropout=args.style_dropout,
+        context_noise=args.context_noise,
+        warmup_epochs=args.warmup_epochs,
+        patience=args.patience,
         device=args.device,
         seed=args.seed,
     )
@@ -302,14 +306,16 @@ def _cmd_eval_curves(args: argparse.Namespace) -> int:
     else:
         ck = report["checkpoint"]
         print(
-            f"Checkpoint {ck['model']}: pinball={ck['pinball_loss']} "
-            f"q10_q90_cov={ck['q10_q90_coverage']} windows={ck['val_windows']}"
+            f"Checkpoint {ck['model']}: bal_pinball={ck['balanced_pinball_loss']} "
+            f"raw_pinball={ck['raw_pinball_loss']} q10_q90_cov={ck['q10_q90_coverage']} "
+            f"windows={ck['val_windows']}"
         )
         if "baseline" in report:
             bs = report["baseline"]
             print(
-                f"Baseline   {bs['model']}: pinball={bs['pinball_loss']} "
-                f"q10_q90_cov={bs['q10_q90_coverage']} delta={report['pinball_delta']:+.5f}"
+                f"Baseline   {bs['model']}: bal_pinball={bs['balanced_pinball_loss']} "
+                f"raw_pinball={bs['raw_pinball_loss']} q10_q90_cov={bs['q10_q90_coverage']} "
+                f"bal_delta={report['balanced_pinball_delta']:+.5f} raw_delta={report['raw_pinball_delta']:+.5f}"
             )
     return 0
 
@@ -572,6 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_conv.add_argument("--curve-quantile", type=float, default=0.5, help="Timestral quantile from 0.01 to 0.99 (default 0.5).")
     p_conv.add_argument("--curve-device", default="cpu", help="Device for Timestral inference (cpu or cuda).")
     p_conv.add_argument("--curve-style", type=int, default=0, help="Performer style ID for fine tuned Timestral models.")
+    p_conv.add_argument("--curve-anchor", type=float, default=0.65, help="Context anchor blend against score prior (0.0 to 1.0).")
     p_conv.set_defaults(func=_cmd_convert)
 
     p_val = sub.add_parser("validate", help="Validate ScoreIR or MusicXML invariants.")
@@ -680,6 +687,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ft.add_argument("--weight-decay", type=float, default=1e-2, help="Weight decay (default 1e-2).")
     p_ft.add_argument("--smooth-weight", type=float, default=0.2, help="Smoothness loss weight (default 0.2).")
     p_ft.add_argument("--style-dropout", type=float, default=0.15, help="Style token dropout probability.")
+    p_ft.add_argument("--context-noise", type=float, default=0.03, help="Gaussian context noise scale relative to channel scale.")
+    p_ft.add_argument("--warmup-epochs", type=int, default=1, help="Linear LR warmup epochs (default 1).")
+    p_ft.add_argument("--patience", type=int, default=4, help="Early stopping patience on validation loss (default 4).")
     p_ft.add_argument("--device", default="auto", help="Training device (auto, cpu, mps, cuda).")
     p_ft.add_argument("--seed", type=int, default=42, help="Random seed.")
     p_ft.add_argument("--json", action="store_true", help="Emit JSON summary.")

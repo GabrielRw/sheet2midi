@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Union
 
 from ..realize.timestral_curves import (
+    CHANNEL_SCALES,
     TARGET_CHANNEL_NAMES,
     load_timestral_forecaster,
     resolve_timestral_model_id,
@@ -68,8 +69,9 @@ def musical_pinball_smoothness_loss(
     target: Any,
     quantile_levels: tuple[float, ...],
     smooth_weight: float = 0.2,
+    channel_scales: tuple[float, ...] | None = CHANNEL_SCALES,
 ) -> Any:
-    """Masked multi quantile pinball loss plus smoothness L1 on rubato and CC11."""
+    """Channel balanced masked multi quantile pinball loss plus smoothness L1 on rubato and CC11."""
     import torch as _torch  # type: ignore
 
     # pred_quantiles: (B, V, H, Q), target: (B, V, H)
@@ -77,8 +79,19 @@ def musical_pinball_smoothness_loss(
     safe_target = _torch.nan_to_num(target, nan=0.0).unsqueeze(-1)
     q_levels = _torch.tensor(quantile_levels, dtype=pred_quantiles.dtype, device=pred_quantiles.device)
     err = safe_target - pred_quantiles
+    n_ch = int(target.shape[1])
+    if channel_scales is not None and len(channel_scales) >= n_ch:
+        scales = _torch.tensor(
+            [max(1e-4, float(s)) for s in channel_scales[:n_ch]],
+            dtype=pred_quantiles.dtype,
+            device=pred_quantiles.device,
+        )
+        err = err / scales.view(1, n_ch, 1, 1)
+    else:
+        scales = None
+
     pinball = _torch.maximum(q_levels * err, (q_levels - 1.0) * err)
-    mask_q = valid.unsqueeze(-1).to(pred_quantiles.dtype)
+    mask_q = valid.unsqueeze(-1).expand_as(pinball).to(pred_quantiles.dtype)
     pinball_loss = (pinball * mask_q).sum() / mask_q.sum().clamp_min(1.0)
 
     if smooth_weight <= 0.0 or target.shape[-1] < 2:
@@ -87,13 +100,16 @@ def musical_pinball_smoothness_loss(
     med_idx = quantile_levels.index(0.5) if 0.5 in quantile_levels else len(quantile_levels) // 2
     med = pred_quantiles[..., med_idx]
     # Smoothness on channel 0 (log_ioi_ratio) and channel 4 (cc11_envelope_residual)
-    smooth_ch = [c for c in (0, 4) if c < target.shape[1]]
+    smooth_ch = [c for c in (0, 4) if c < n_ch]
     if not smooth_ch:
         return pinball_loss
-    d_pred = med[:, smooth_ch, 1:] - med[:, smooth_ch, :-1]
-    d_tgt = _torch.nan_to_num(target[:, smooth_ch, 1:] - target[:, smooth_ch, :-1], nan=0.0)
+    d_err = (med[:, smooth_ch, 1:] - med[:, smooth_ch, :-1]) - _torch.nan_to_num(
+        target[:, smooth_ch, 1:] - target[:, smooth_ch, :-1], nan=0.0
+    )
+    if scales is not None:
+        d_err = d_err / scales[smooth_ch].view(1, len(smooth_ch), 1)
     d_mask = (valid[:, smooth_ch, 1:] & valid[:, smooth_ch, :-1]).to(pred_quantiles.dtype)
-    smooth_loss = ((d_pred - d_tgt).abs() * d_mask).sum() / d_mask.sum().clamp_min(1.0)
+    smooth_loss = (d_err.abs() * d_mask).sum() / d_mask.sum().clamp_min(1.0)
     return pinball_loss + smooth_weight * smooth_loss
 
 
@@ -103,6 +119,7 @@ def _forward_batch(
     batch_rows: list[dict[str, Any]],
     device: str,
     style_dropout: float = 0.0,
+    context_noise: float = 0.0,
     rng: random.Random | None = None,
 ) -> tuple[Any, Any]:
     ctx = _to_float_tensor(torch, [r["context"] for r in batch_rows], device)
@@ -121,6 +138,15 @@ def _forward_batch(
     cat_known = _to_float_tensor(torch, cat_raw, device)
 
     obs_mask = ~torch.isnan(ctx)
+    if context_noise > 0.0:
+        n_ch = int(ctx.shape[1])
+        noise_scales = torch.tensor(
+            [float(CHANNEL_SCALES[i]) * float(context_noise) if i < len(CHANNEL_SCALES) else float(context_noise) for i in range(n_ch)],
+            dtype=ctx.dtype,
+            device=device,
+        ).view(1, n_ch, 1)
+        safe_ctx = torch.nan_to_num(ctx, nan=0.0)
+        ctx = torch.where(obs_mask, safe_ctx + torch.randn_like(safe_ctx) * noise_scales, ctx)
     pred_len = int(tgt.shape[-1])
     b = int(ctx.shape[0])
 
@@ -218,6 +244,9 @@ def finetune_timestral(
     weight_decay: float = 1e-2,
     smooth_weight: float = 0.2,
     style_dropout: float = 0.15,
+    context_noise: float = 0.03,
+    warmup_epochs: int = 1,
+    patience: int = 4,
     max_grad_norm: float = 1.0,
     device: str = "auto",
     seed: int = 42,
@@ -270,15 +299,27 @@ def finetune_timestral(
 
     initial_val_loss = eval_loss()
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs))
+    total_ep = max(1, epochs)
+    warm_ep = max(0, min(total_ep - 1, int(warmup_epochs)))
+
+    def _lr_lambda(ep_idx: int) -> float:
+        if warm_ep > 0 and ep_idx < warm_ep:
+            return float(ep_idx + 1) / float(warm_ep + 1)
+        denom = max(1, total_ep - warm_ep)
+        progress = min(1.0, max(0.0, float(ep_idx - warm_ep) / float(denom)))
+        return 0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
     rng = random.Random(seed)
     dest = Path(out_dir)
 
     best_val_loss = initial_val_loss if math.isfinite(initial_val_loss) else float("inf")
+    best_epoch = 0
+    epochs_without_improve = 0
     history: list[dict[str, Any]] = []
     saved_any = False
 
-    for epoch in range(1, max(1, epochs) + 1):
+    for epoch in range(1, total_ep + 1):
         model.train()
         train_losses: list[float] = []
         for batch in iter_batches(train_rows, shuffle=True):
@@ -289,6 +330,7 @@ def finetune_timestral(
                 batch,
                 resolved_device,
                 style_dropout=style_dropout,
+                context_noise=context_noise,
                 rng=rng,
             )
             loss = musical_pinball_smoothness_loss(pred_q, tgt, q_levels, smooth_weight=smooth_weight)
@@ -296,6 +338,7 @@ def finetune_timestral(
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
             optimizer.step()
             train_losses.append(float(loss.item()))
+        cur_lr = float(optimizer.param_groups[0]["lr"])
         scheduler.step()
         mean_train = sum(train_losses) / max(1, len(train_losses))
         cur_val = eval_loss()
@@ -304,13 +347,19 @@ def finetune_timestral(
                 "epoch": epoch,
                 "train_loss": round(mean_train, 5),
                 "val_loss": round(cur_val, 5) if math.isfinite(cur_val) else None,
-                "lr": round(float(scheduler.get_last_lr()[0]), 7),
+                "lr": round(cur_lr, 7),
             }
         )
         if not val_rows or (math.isfinite(cur_val) and cur_val < best_val_loss):
             best_val_loss = cur_val if math.isfinite(cur_val) else mean_train
+            best_epoch = epoch
+            epochs_without_improve = 0
             _save_checkpoint(save_file, forecaster, dest)
             saved_any = True
+        else:
+            epochs_without_improve += 1
+            if val_rows and patience > 0 and epochs_without_improve >= patience:
+                break
 
     if not saved_any:
         _save_checkpoint(save_file, forecaster, dest)
@@ -319,7 +368,12 @@ def finetune_timestral(
         "base_model": resolved_model,
         "checkpoint_dir": str(dest),
         "device": resolved_device,
-        "epochs": epochs,
+        "epochs_requested": epochs,
+        "epochs_run": len(history),
+        "best_epoch": best_epoch,
+        "context_noise": context_noise,
+        "warmup_epochs": warm_ep,
+        "patience": patience,
         "train_windows": len(train_rows),
         "val_windows": len(val_rows),
         "initial_val_loss": round(initial_val_loss, 5) if math.isfinite(initial_val_loss) else None,
@@ -352,7 +406,8 @@ def _eval_one_model(model_id: str, val_rows: list[dict[str, Any]], device: str) 
     q10_level = min(q_levels, key=lambda lv: abs(lv - 0.1))
     q90_level = min(q_levels, key=lambda lv: abs(lv - 0.9))
 
-    losses: list[float] = []
+    balanced_losses: list[float] = []
+    raw_losses: list[float] = []
     cov_hits = 0
     cov_total = 0
     ch_preds: list[list[float]] = [[] for _ in range(len(TARGET_CHANNEL_NAMES))]
@@ -369,12 +424,19 @@ def _eval_one_model(model_id: str, val_rows: list[dict[str, Any]], device: str) 
             prediction_length=pred_len,
             known_covariates=known,
             categorical_known_covariates=cat_known,
+            symmetric_averaging=False,
             clip_nonnegative=False,
         )
         pred_q = fc.quantiles.detach().to(dtype=torch.float32)
         tgt_t = _to_float_tensor(torch, [tgt_raw], pred_q.device)
-        loss = musical_pinball_smoothness_loss(pred_q, tgt_t, q_levels, smooth_weight=0.0)
-        losses.append(float(loss.item()))
+        bal_loss = musical_pinball_smoothness_loss(
+            pred_q, tgt_t, q_levels, smooth_weight=0.0, channel_scales=CHANNEL_SCALES
+        )
+        raw_loss = musical_pinball_smoothness_loss(
+            pred_q, tgt_t, q_levels, smooth_weight=0.0, channel_scales=None
+        )
+        balanced_losses.append(float(bal_loss.item()))
+        raw_losses.append(float(raw_loss.item()))
 
         med = fc.median.detach().cpu().numpy()[0]
         q10 = fc.quantile(q10_level).detach().cpu().numpy()[0]
@@ -406,7 +468,9 @@ def _eval_one_model(model_id: str, val_rows: list[dict[str, Any]], device: str) 
     return {
         "model": resolve_timestral_model_id(model_id),
         "val_windows": len(val_rows),
-        "pinball_loss": round(sum(losses) / max(1, len(losses)), 5),
+        "balanced_pinball_loss": round(sum(balanced_losses) / max(1, len(balanced_losses)), 5),
+        "raw_pinball_loss": round(sum(raw_losses) / max(1, len(raw_losses)), 5),
+        "pinball_loss": round(sum(raw_losses) / max(1, len(raw_losses)), 5),
         "q10_q90_coverage": round(cov_hits / max(1, cov_total), 4),
         "channels": per_channel,
     }
@@ -434,7 +498,11 @@ def evaluate_checkpoint(
     if baseline:
         base_metrics = _eval_one_model(baseline, val_rows, resolved_device)
         result["baseline"] = base_metrics
-        result["pinball_delta"] = round(
-            result["checkpoint"]["pinball_loss"] - base_metrics["pinball_loss"], 5
+        result["balanced_pinball_delta"] = round(
+            result["checkpoint"]["balanced_pinball_loss"] - base_metrics["balanced_pinball_loss"], 5
         )
+        result["raw_pinball_delta"] = round(
+            result["checkpoint"]["raw_pinball_loss"] - base_metrics["raw_pinball_loss"], 5
+        )
+        result["pinball_delta"] = result["raw_pinball_delta"]
     return result

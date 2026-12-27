@@ -56,6 +56,7 @@ class _FakeRolling5ChForecaster:
         prediction_length: int,
         known_covariates=None,
         categorical_known_covariates=None,
+        symmetric_averaging: bool = True,
         clip_nonnegative: bool = True,
     ):
         self.calls.append(
@@ -63,6 +64,7 @@ class _FakeRolling5ChForecaster:
                 "pred_len": prediction_length,
                 "has_known": known_covariates is not None,
                 "has_cat": categorical_known_covariates is not None,
+                "symmetric_averaging": symmetric_averaging,
                 "clip_nonnegative": clip_nonnegative,
             }
         )
@@ -75,6 +77,40 @@ class _FakeRolling5ChForecaster:
             [0.6 * math.sin(i * 0.35) for i in range(prediction_length)],
         ]
         return _Fake5ChForecast(vals)
+
+
+class _FakeDampingForecaster:
+    """Mimics zero shot mean reversion by emitting a damped fraction of the input context."""
+
+    def forecast(
+        self,
+        context,
+        prediction_length: int,
+        known_covariates=None,
+        categorical_known_covariates=None,
+        clip_nonnegative: bool = True,
+    ):
+        ctx = context[0] if isinstance(context, list) else context.tolist()[0]
+        vals: list[list[float]] = []
+        for ch in ctx:
+            # Project the tail of context forward with strong exponential damping
+            tail = [float(x) for x in ch[-prediction_length:]]
+            if not tail:
+                vals.append([0.0] * prediction_length)
+                continue
+            out = []
+            for i in range(prediction_length):
+                src = tail[i % len(tail)]
+                out.append(src * (0.45 ** (1.0 + i / max(1, prediction_length))))
+            vals.append(out)
+        return _Fake5ChForecast(vals)
+
+
+def _std(vals: list[float]) -> float:
+    if len(vals) < 2:
+        return 0.0
+    m = sum(vals) / len(vals)
+    return math.sqrt(sum((v - m) ** 2 for v in vals) / len(vals))
 
 
 def _make_long_score(num_bars: int = 32) -> ScoreIR:
@@ -158,7 +194,12 @@ class TestTrainingPipeline(unittest.TestCase):
         )
         self.assertGreater(plan.window_count, 5)
         self.assertEqual(len(fake.calls), plan.window_count)
-        self.assertTrue(all(c["has_known"] and c["has_cat"] and not c["clip_nonnegative"] for c in fake.calls))
+        self.assertTrue(
+            all(
+                c["has_known"] and c["has_cat"] and not c["symmetric_averaging"] and not c["clip_nonnegative"]
+                for c in fake.calls
+            )
+        )
         self.assertTrue(all(-0.16 <= v <= 0.16 for v in plan.log_ioi_ratios))
         self.assertTrue(all(-0.05 <= v <= 0.05 for v in plan.rubato_offsets))
         self.assertTrue(all(-14.0 <= v <= 14.0 for v in plan.velocity_offsets))
@@ -242,6 +283,137 @@ class TestTrainingPipeline(unittest.TestCase):
             train_groups = {(r["composer"], r["piece_id"]) for r in train_rows}
             val_groups = {(r["composer"], r["piece_id"]) for r in val_rows}
             self.assertEqual(train_groups & val_groups, set())
+
+    def test_context_anchor_prevents_damping_collapse_over_75_bars(self) -> None:
+        score = _make_long_score(75)
+        part = score.parts[0]
+        unr = unroll_part_measures(part.measures)
+        pns, slurs = build_play_notes(part, unr)
+        dyn = DynamicCurvePlanner(part, unr)
+        tmap = TempoMap(score, unr)
+        damping = _FakeDampingForecaster()
+
+        unanchored = generate_timestral_curves(
+            pns,
+            slurs,
+            dyn,
+            tmap.total_quarters,
+            strength=0.8,
+            forecaster=damping,
+            instrument=part.instrument,
+            tempo_source=tmap,
+            window_context=48,
+            window_horizon=24,
+            window_stride=12,
+            context_anchor=0.0,
+        )
+        anchored = generate_timestral_curves(
+            pns,
+            slurs,
+            dyn,
+            tmap.total_quarters,
+            strength=0.8,
+            forecaster=damping,
+            instrument=part.instrument,
+            tempo_source=tmap,
+            window_context=48,
+            window_horizon=24,
+            window_stride=12,
+            context_anchor=0.65,
+        )
+        self.assertGreaterEqual(anchored.window_count, 30)
+
+        # Measure retention on forecasted steps (after initial seed prefix)
+        init_ctx = 32
+        mid = init_ctx + (len(anchored.velocity_offsets) - init_ctx) // 2
+        u_vel_ret = _std(unanchored.velocity_offsets[mid:]) / max(1e-6, _std(unanchored.velocity_offsets[init_ctx:mid]))
+        self.assertLess(u_vel_ret, 0.25)
+
+        a_vel_ret = _std(anchored.velocity_offsets[mid:]) / max(1e-6, _std(anchored.velocity_offsets[init_ctx:mid]))
+        a_cc_ret = _std(anchored.cc_offsets[mid:]) / max(1e-6, _std(anchored.cc_offsets[init_ctx:mid]))
+        self.assertGreaterEqual(a_vel_ret, 0.70)
+        self.assertGreaterEqual(a_cc_ret, 0.70)
+        # Also confirm anchored late half stays materially alive compared to unanchored collapse
+        self.assertGreater(_std(anchored.velocity_offsets[mid:]), _std(unanchored.velocity_offsets[mid:]) * 5.0)
+
+    def test_chord_onset_grouping_in_aligner(self) -> None:
+        chords = [
+            ["C4", "E4", "G4"],
+            ["D4", "F4", "A4"],
+            ["E4", "G4", "B4"],
+            ["F4", "A4", "C5"],
+        ]
+        measures: list[Measure] = []
+        for b in range(1, 9):
+            evs = [
+                NoteEvent(
+                    f"m{b}_c{i}",
+                    "1",
+                    1,
+                    Fraction(i),
+                    Fraction(1),
+                    [Pitch.from_name(p) for p in chords[(b + i) % len(chords)]],
+                )
+                for i in range(4)
+            ]
+            measures.append(Measure(number=b, time_signature=TimeSignature(4, 4) if b == 1 else None, events=evs))
+        score = ScoreIR(
+            title="Polyphonic Chords",
+            composer="Test",
+            parts=[Part(id="P1", name="Piano", instrument="piano", measures=measures)],
+        )
+        perf = realize_score(score, ppq=960, default_bpm=100.0)
+        # Apply uniform chord onset shift per beat so chord tones stay grouped
+        for n in perf.tracks[0].notes:
+            beat = round(n.tick_on / 960.0)
+            shift = 18 if beat % 2 == 0 else -14
+            n.tick_on = max(0, n.tick_on + shift)
+            n.tick_off = max(n.tick_on + 40, n.tick_off + shift)
+            n.velocity = max(1, min(127, n.velocity + (7 if beat % 2 == 0 else -6)))
+        raw_midi = write_midi(perf)
+
+        aligned = align_score_to_performance(score, raw_midi, piece_id="chords1", composer="Test", style_id=0)
+        self.assertEqual(aligned.alignment_rate, 1.0)
+        self.assertEqual(aligned.matched_notes, 8 * 4 * 3)
+        for ch_idx in range(4):
+            self.assertTrue(all(math.isfinite(v) for v in aligned.targets[ch_idx]))
+        # Log IOI ratio should show non zero alternating beat stretch without clipping/NaNs
+        self.assertTrue(any(abs(v) > 0.01 for v in aligned.targets[0]))
+        self.assertTrue(all(-0.16 <= v <= 0.16 for v in aligned.targets[0]))
+
+    def test_style_aware_seed_separates_romantic_and_baroque(self) -> None:
+        score = _make_long_score(16)
+        part = score.parts[0]
+        unr = unroll_part_measures(part.measures)
+        pns, slurs = build_play_notes(part, unr)
+        dyn = DynamicCurvePlanner(part, unr)
+        tmap = TempoMap(score, unr)
+        damping = _FakeDampingForecaster()
+        romantic = generate_timestral_curves(
+            pns,
+            slurs,
+            dyn,
+            tmap.total_quarters,
+            strength=0.8,
+            forecaster=damping,
+            instrument=part.instrument,
+            style_id=1,
+            tempo_source=tmap,
+        )
+        baroque = generate_timestral_curves(
+            pns,
+            slurs,
+            dyn,
+            tmap.total_quarters,
+            strength=0.8,
+            forecaster=damping,
+            instrument=part.instrument,
+            style_id=2,
+            tempo_source=tmap,
+        )
+        rom_art = sum(romantic.articulation_scales) / len(romantic.articulation_scales)
+        bar_art = sum(baroque.articulation_scales) / len(baroque.articulation_scales)
+        self.assertGreater(rom_art, bar_art + 0.04)
 
     def test_finetune_without_optional_deps_errors_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

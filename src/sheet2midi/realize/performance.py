@@ -370,6 +370,7 @@ def realize_score(
     curve_quantile: float = 0.5,
     curve_device: str = "cpu",
     curve_style_id: int = 0,
+    curve_anchor: float = 0.65,
     curve_forecaster: Any = None,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
@@ -456,6 +457,7 @@ def realize_score(
                 instrument=part.instrument,
                 style_id=curve_style_id,
                 tempo_source=tempo_map,
+                context_anchor=curve_anchor,
             )
         track = _realize_part(
             part,
