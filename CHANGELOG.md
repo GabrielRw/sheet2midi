@@ -6,6 +6,9 @@ All notable changes to `sheet2midi` are documented in this file.
 
 ### Added
 
+* Automated backtesting engine (`sheet2midi.verify.backtest`) covering note level symbolic fidelity, timing tolerance, MusicXML round trip pitch checks, deterministic golden MIDI snapshots (`benchmarks/golden_fixtures.json`), and paired OMR vs ground truth evaluation.
+* `decode_midi_notes()` in `sheet2midi.midi` decoding SMF bytes into FIFO paired note dicts.
+* `sheet2midi backtest` CLI subcommand supporting single targets, directories, `--golden`, `--update-golden`, `--trompetbox`, `--report`, and `--json`.
 * Per pitch `tie_start` and `tie_stop` fields on `Pitch` so partial chord ties stay isolated to the tied pitch across MusicXML ingest, validation, MusicXML export, and timeline merging.
 * `slurred_to_next` tracking on `PlayNote` with chord onset grouping so legato overlap extends from a note into the next connected slurred note instead of extending the final note of a slur.
 * `RealizedLyric` dataclass and SMF `0xFF 0x05` lyric meta event encoding and parsing, plus `lyric_count` and `lyrics` in `parse_midi()`.
@@ -21,6 +24,7 @@ All notable changes to `sheet2midi` are documented in this file.
 
 ### Changed
 
+* Aligned Conductor Track 0 End of Track meta event to `performance.total_ticks` so trailing measure rests and final note release tails are preserved in DAWs.
 * Replaced character by character brace scanning in TrompetBox JS extraction with `json.JSONDecoder().raw_decode`.
 * Switched `DynamicCurvePlanner` and `TempoMap` lookups to `bisect` binary search.
 * Combined `<metronome>`, `<sound tempo>`, and `<words>` inside a single MusicXML `<direction>` into one `TempoMark`.

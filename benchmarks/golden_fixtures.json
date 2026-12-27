@@ -1,0 +1,85 @@
+{
+  "version": "1.0",
+  "ppq": 960,
+  "entries": [
+    {
+      "file": "examples/solo_trumpet_expressive.json",
+      "sha256": "b95dcbda457379dc13f3f121a877330aff16f06150fdb645b2ceec149b48274b",
+      "total_notes": 51,
+      "unclosed_notes": 0,
+      "duration_seconds": 14.895,
+      "tempo_change_count": 21,
+      "tracks": [
+        {
+          "name": "Expressive Trumpet Study",
+          "programs": [],
+          "note_count": 0,
+          "pitch_min": null,
+          "pitch_max": null,
+          "velocity_min": null,
+          "velocity_max": null,
+          "cc_counts": {},
+          "lyric_count": 0
+        },
+        {
+          "name": "Bb Trumpet",
+          "programs": [
+            56
+          ],
+          "note_count": 51,
+          "pitch_min": 63,
+          "pitch_max": 77,
+          "velocity_min": 53,
+          "velocity_max": 127,
+          "cc_counts": {
+            "1": 61,
+            "7": 1,
+            "10": 1,
+            "11": 61,
+            "68": 6
+          },
+          "lyric_count": 0
+        }
+      ]
+    },
+    {
+      "file": "examples/piano_polyphonic.musicxml",
+      "sha256": "1b36a5060d07c43722a6b80e512b4163fb9864d6cde479b9842b8bc90291b771",
+      "total_notes": 28,
+      "unclosed_notes": 0,
+      "duration_seconds": 12.2,
+      "tempo_change_count": 5,
+      "tracks": [
+        {
+          "name": "Polyphonic Piano Fixture",
+          "programs": [],
+          "note_count": 0,
+          "pitch_min": null,
+          "pitch_max": null,
+          "velocity_min": null,
+          "velocity_max": null,
+          "cc_counts": {},
+          "lyric_count": 0
+        },
+        {
+          "name": "Grand Piano",
+          "programs": [
+            0
+          ],
+          "note_count": 28,
+          "pitch_min": 48,
+          "pitch_max": 79,
+          "velocity_min": 68,
+          "velocity_max": 108,
+          "cc_counts": {
+            "7": 1,
+            "10": 1,
+            "11": 18,
+            "64": 4
+          },
+          "lyric_count": 0
+        }
+      ]
+    }
+  ]
+}

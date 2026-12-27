@@ -39,7 +39,7 @@ def _meta_event(meta_type: int, payload: bytes) -> bytes:
     return bytes([0xFF, meta_type]) + encode_vlq(len(payload)) + payload
 
 
-def _build_track_chunk(raw_events: list[tuple[int, int, int, bytes]]) -> bytes:
+def _build_track_chunk(raw_events: list[tuple[int, int, int, bytes]], end_tick: int | None = None) -> bytes:
     """Sort (tick, priority, seq, payload) events and pack into an MTrk chunk."""
     ordered = sorted(raw_events, key=lambda e: (e[0], e[1], e[2]))
     buf = bytearray()
@@ -49,7 +49,8 @@ def _build_track_chunk(raw_events: list[tuple[int, int, int, bytes]]) -> bytes:
         buf.extend(encode_vlq(t - last_tick))
         buf.extend(payload)
         last_tick = t
-    buf.extend(encode_vlq(0) + b"\xFF\x2F\x00")
+    eot_delta = max(0, int(end_tick) - last_tick) if end_tick is not None else 0
+    buf.extend(encode_vlq(eot_delta) + b"\xFF\x2F\x00")
     return struct.pack(">4sI", b"MTrk", len(buf)) + bytes(buf)
 
 
@@ -90,7 +91,7 @@ def write_midi(performance: RealizedPerformance, out_path: Union[str, Path, None
         conductor.append((tick, 3, seq, _meta_event(0x06, m_bytes)))
         seq += 1
 
-    tracks_bin.append(_build_track_chunk(conductor))
+    tracks_bin.append(_build_track_chunk(conductor, end_tick=performance.total_ticks))
 
     # Track 1..N: Instrument tracks
     for r_track in performance.tracks:
@@ -355,6 +356,85 @@ def verify_midi(info: dict[str, Any]) -> list[str]:
             if v_min is None or v_min < 1 or v_max is None or v_max > 127:
                 issues.append(f"Track {tr.get('index')} has out of range velocity bounds: {v_min}..{v_max}.")
     return issues
+
+
+def decode_midi_notes(data: bytes) -> list[dict[str, Any]]:
+    """Decode Standard MIDI File bytes into a sorted list of realized note dicts."""
+    if len(data) < 14 or data[:4] != b"MThd":
+        raise ValueError("Not a valid MIDI file (missing MThd header)")
+    hdr_len, _, ntrks, _ = struct.unpack(">IHHH", data[4:14])
+    pos = 8 + hdr_len
+    notes: list[dict[str, Any]] = []
+
+    for t_idx in range(ntrks):
+        if pos + 8 > len(data):
+            break
+        chunk_id, chunk_len = struct.unpack(">4sI", data[pos:pos + 8])
+        pos += 8
+        chunk_end = min(len(data), pos + chunk_len)
+        if chunk_id != b"MTrk":
+            pos = chunk_end
+            continue
+
+        cur_tick = 0
+        running_status = 0
+        open_notes: dict[tuple[int, int, int], list[tuple[int, int]]] = {}
+
+        while pos < chunk_end:
+            delta, pos = decode_vlq(data, pos)
+            cur_tick += delta
+            if pos >= chunk_end:
+                break
+            status = data[pos]
+            if status & 0x80:
+                pos += 1
+                if status < 0xF0:
+                    running_status = status
+            else:
+                status = running_status
+
+            if status == 0xFF:
+                meta_type = data[pos]
+                pos += 1
+                m_len, pos = decode_vlq(data, pos)
+                pos += m_len
+                if meta_type == 0x2F:
+                    pos = chunk_end
+                    break
+            elif status in (0xF0, 0xF7):
+                sx_len, pos = decode_vlq(data, pos)
+                pos += sx_len
+            else:
+                msg_type = status & 0xF0
+                ch = status & 0x0F
+                if msg_type in (0xC0, 0xD0):
+                    pos += 1
+                else:
+                    d1, d2 = data[pos], data[pos + 1]
+                    pos += 2
+                    key = (t_idx, ch, d1)
+                    if msg_type == 0x90 and d2 > 0:
+                        open_notes.setdefault(key, []).append((cur_tick, d2))
+                    elif msg_type == 0x80 or (msg_type == 0x90 and d2 == 0):
+                        queue = open_notes.get(key)
+                        if queue:
+                            t_on, vel = queue.pop(0)
+                            notes.append(
+                                {
+                                    "track": t_idx,
+                                    "channel": ch,
+                                    "pitch": d1,
+                                    "velocity": vel,
+                                    "tick_on": t_on,
+                                    "tick_off": cur_tick,
+                                }
+                            )
+                            if not queue:
+                                del open_notes[key]
+        pos = chunk_end
+
+    notes.sort(key=lambda n: (n["tick_on"], n["track"], n["channel"], n["pitch"]))
+    return notes
 
 
 def inspect_midi(path: Union[str, Path]) -> dict[str, Any]:

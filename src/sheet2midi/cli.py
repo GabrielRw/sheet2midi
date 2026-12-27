@@ -20,6 +20,12 @@ from .profiles import PROFILES
 from .realize.performance import realize_score
 from .schema import ScoreIR
 from .verify.audit_render import export_musicxml
+from .verify.backtest import (
+    backtest_score,
+    run_trompetbox_backtest,
+    save_golden_snapshot,
+    verify_golden_snapshot,
+)
 from .verify.validator import validate_score
 
 
@@ -295,6 +301,97 @@ def _cmd_batch(args: argparse.Namespace) -> int:
     return 0 if failed == 0 else 1
 
 
+def _cmd_backtest(args: argparse.Namespace) -> int:
+    repo_root = Path(__file__).resolve().parents[2]
+    report: dict = {}
+    ok = True
+    ran_any = False
+
+    if args.update_golden:
+        ran_any = True
+        if args.target:
+            target_path = Path(args.target)
+            fixtures = [target_path] if target_path.is_file() else sorted(target_path.glob(args.pattern))
+        else:
+            fixtures = [
+                repo_root / "examples" / "solo_trumpet_expressive.json",
+                repo_root / "examples" / "piano_polyphonic.musicxml",
+            ]
+        snap = save_golden_snapshot(fixtures, args.update_golden, repo_root)
+        report["updated_golden"] = {"path": str(args.update_golden), "entries": len(snap["entries"])}
+        if not args.json:
+            print(f"Updated golden snapshot {args.update_golden} with {len(snap['entries'])} fixture(s).")
+
+    if args.golden:
+        ran_any = True
+        g_res = verify_golden_snapshot(args.golden, repo_root)
+        report["golden"] = g_res
+        if not g_res["ok"]:
+            ok = False
+        if not args.json:
+            print(f"Golden snapshot: {g_res['passed']}/{g_res['total']} passed.")
+            for item in g_res["results"]:
+                if not item["ok"]:
+                    print(f"  FAIL {item['file']}: {'; '.join(item['diffs'])}")
+
+    if args.target and not args.update_golden:
+        ran_any = True
+        t_path = Path(args.target)
+        files = [t_path] if t_path.is_file() else sorted(p for p in t_path.glob(args.pattern) if p.is_file())
+        items = []
+        for f in files:
+            sc = _load_any_score(f)
+            res = backtest_score(sc, name=f.name, check_roundtrip=(not args.no_roundtrip))
+            items.append(res.to_dict())
+            if not res.ok:
+                ok = False
+        passed = sum(1 for it in items if it["ok"])
+        report["target"] = {"total": len(items), "passed": passed, "failed": len(items) - passed, "results": items}
+        if not args.json:
+            print(f"Backtest target: {passed}/{len(items)} passed.")
+            for it in items:
+                if not it["ok"]:
+                    print(f"  FAIL {it['name']}: {'; '.join(it['midi_issues'] + it['errors'])}")
+
+    if args.trompetbox:
+        ran_any = True
+        tb_res = run_trompetbox_backtest(args.trompetbox)
+        report["trompetbox"] = tb_res
+        if not tb_res["ok"]:
+            ok = False
+        if not args.json:
+            print(f"TrompetBox backtest finished in {tb_res['elapsed_seconds']}s (ok={tb_res['ok']}):")
+            for s_name, s_data in tb_res["suites"].items():
+                rt_str = (
+                    f" rt_mean={s_data['mean_roundtrip_pitch_match']} rt_min={s_data['min_roundtrip_pitch_match']}"
+                    if s_data["mean_roundtrip_pitch_match"] is not None
+                    else ""
+                )
+                print(
+                    f"  {s_name}: {s_data['passed']}/{s_data['total']} passed "
+                    f"pitch_mean={s_data['mean_pitch_exact_rate']} max_tick_err={s_data['max_onset_tick_err']} "
+                    f"max_dur_err_ms={s_data['max_duration_err_ms']} midi_bugs={s_data['midi_bug_count']}{rt_str}"
+                )
+            omr = tb_res["omr_vs_ground_truth"]
+            print(
+                f"  omr_vs_ground_truth: pairs={omr['pairs']} mean_sim={omr['mean_pitch_similarity']} "
+                f"min_sim={omr['min_pitch_similarity']} max_sim={omr['max_pitch_similarity']} "
+                f"key_match={omr['key_match_rate']} catch_rate={omr['validator_catch_rate']}"
+            )
+
+    if not ran_any:
+        raise ValueError("Provide a target path, --golden, --update-golden, or --trompetbox.")
+
+    report["ok"] = ok
+    if args.report:
+        rep_path = Path(args.report)
+        rep_path.parent.mkdir(parents=True, exist_ok=True)
+        rep_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2))
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sheet2midi",
@@ -374,6 +471,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--strict", action="store_true", help="Fail files with validation errors.")
     p_batch.add_argument("--report", default=None, help="Optional path to write JSON batch summary.")
     p_batch.set_defaults(func=_cmd_batch)
+
+    p_bt = sub.add_parser("backtest", help="Run symbolic, round trip, golden snapshot, and OMR backtests.")
+    p_bt.add_argument("target", nargs="?", default=None, help="Optional score file or directory.")
+    p_bt.add_argument("--pattern", default="*.musicxml", help="Glob pattern when target is a directory.")
+    p_bt.add_argument("--no-roundtrip", action="store_true", help="Skip MusicXML round trip check.")
+    p_bt.add_argument("--golden", default=None, help="Verify realization output against golden snapshot JSON.")
+    p_bt.add_argument("--update-golden", default=None, help="Create or update golden snapshot JSON.")
+    p_bt.add_argument("--trompetbox", default=None, help="Run full TrompetBox corpus and OMR backtest.")
+    p_bt.add_argument("--report", default=None, help="Optional path to write JSON backtest report.")
+    p_bt.add_argument("--json", action="store_true", help="Emit JSON summary to stdout.")
+    p_bt.set_defaults(func=_cmd_backtest)
 
     return parser
 

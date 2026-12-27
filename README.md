@@ -74,6 +74,7 @@ PYTHONPATH=src python3 -m sheet2midi convert examples/piano_polyphonic.musicxml 
 * `sheet2midi profiles [--json]`
 * `sheet2midi export-xml <input> -o <out.musicxml>`
 * `sheet2midi batch <input_dir> -o <output_dir> [--pattern "*.musicxml"] [--profile NAME] [--ppq 960] [--strict] [--report summary.json]`
+* `sheet2midi backtest [target] [--pattern "*.musicxml"] [--no-roundtrip] [--golden FILE] [--update-golden FILE] [--trompetbox DIR] [--report FILE] [--json]`
 * `sheet2midi import-trompetbox --kind <clarke|charlier> --input <path> [--id KEY] -o <out.json>`
 * `sheet2midi patch <score.json> --patch <patch.json> -o <out.json>`
 * `sheet2midi render-pdf <input.pdf> -o <out_dir> [--dpi 300] [--crop-systems]`
@@ -90,4 +91,5 @@ Two standalone, instrument agnostic skills ship under `skills/`:
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
+PYTHONPATH=src python3 -m sheet2midi backtest --golden benchmarks/golden_fixtures.json
 ```

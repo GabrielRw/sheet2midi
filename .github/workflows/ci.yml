@@ -40,3 +40,4 @@ jobs:
           python -m sheet2midi inspect /tmp/trumpet.mid --json
           python -m sheet2midi export-xml examples/solo_trumpet_expressive.json -o /tmp/trumpet.musicxml
           python -m sheet2midi validate /tmp/trumpet.musicxml
+          python -m sheet2midi backtest --golden benchmarks/golden_fixtures.json
