@@ -89,6 +89,11 @@ Two standalone, instrument agnostic skills ship under `skills/`:
 * [skills/sheet-to-score-ir/SKILL.md](skills/sheet-to-score-ir/SKILL.md): Render PDF pages, run OMR, inspect scans with Vision, apply JSON patches, validate invariants, and run optional SVG round trip checks.
 * [skills/score-ir-to-rich-midi/SKILL.md](skills/score-ir-to-rich-midi/SKILL.md): Select instrument profiles, export SMF Type 1 rich MIDI, and audit output telemetry with `sheet2midi inspect`.
 
+## Research and Benchmarks
+
+* [docs/research/01-backtest-and-timestral-eval.md](docs/research/01-backtest-and-timestral-eval.md): Empirical symbolic backtest results (379 real scores), paired OMR vs ground truth evaluation, live zero shot `Timestral-5M` measurements, and the fine tuning roadmap for expressive musicality.
+* `benchmarks/eval_timestral.py`: Reproducible benchmark script comparing baseline realization against live `Timestral-5M` forecasts (requires optional extra `.[timestral]`).
+
 ## Running Tests
 
 ```bash
