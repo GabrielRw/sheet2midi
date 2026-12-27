@@ -2,6 +2,13 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.4.3 (2026-12-27)
+
+### Added
+
+* Piano melody voicing and subtle chord micro roll inside `sheet2midi.realize.performance` when humanized Timestral curve mode is active, bringing out top voice melody lines while keeping left hand accompaniment warm and adding bounded hand asynchrony on simultaneous chords.
+* Canonical two staff `examples/bach_prelude_c_bwv846.json` fixture covering the opening 19 bars of Bach's Prelude in C Major with sustain pedal events, phrase slurs, dynamics, and hairpins.
+
 ## 0.4.2 (2026-12-27)
 
 ### Added

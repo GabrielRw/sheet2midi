@@ -214,6 +214,23 @@ def _realize_part(
         if "arpeggio" in pn.ornaments:
             arp_groups.setdefault((pn.voice, pn.staff, pn.onset), []).append(pn)
 
+    # Enable polyphonic piano voicing and subtle chord micro roll only when humanized curve mode is active
+    piano_human_active = (
+        curve_plan is not None
+        and profile.supports_pedal
+        and (
+            curve_plan.use_tempo_rubato
+            or curve_plan.max_timing_quarters > 0.05
+            or curve_plan.bloom_strength > 0.0
+        )
+    )
+    onset_pitches: dict[Fraction, list[int]] = {}
+    if piano_human_active:
+        raw_groups: dict[Fraction, list[int]] = {}
+        for pn in play_notes:
+            raw_groups.setdefault(pn.onset, []).append(pn.pitch.midi)
+        onset_pitches = {on_q: sorted(ps) for on_q, ps in raw_groups.items()}
+
     for pn in play_notes:
         if pn.id in skip_ids:
             continue
@@ -231,6 +248,15 @@ def _realize_part(
             vel_delta -= 4
         if curve_plan is not None:
             vel_delta += curve_plan.velocity_delta_at(onset_q)
+        if piano_human_active:
+            p_group = onset_pitches.get(onset_q, [pn.pitch.midi])
+            if len(p_group) >= 2 or part.staves >= 2:
+                if pn.staff >= 2:
+                    vel_delta -= 7
+                elif pn.pitch.midi == p_group[-1]:
+                    vel_delta += 6
+                else:
+                    vel_delta -= 4
 
         # Optional keyswitch before note onset
         if profile.keyswitches:
@@ -338,8 +364,14 @@ def _realize_part(
 
             if curve_plan is not None and not is_ornamented:
                 c_shift = curve_plan.timing_tick_delta_at(o_on, ppq)
+                if piano_human_active:
+                    p_group = onset_pitches.get(onset_q, [pn.pitch.midi])
+                    if len(p_group) >= 2:
+                        rank = p_group.index(pn.pitch.midi)
+                        roll_ticks = min(24, int(round(rank * 6 * max(0.4, curve_plan.strength))))
+                        c_shift += roll_ticks + rng.randint(-4, 4)
                 t_on = max(0, t_on + c_shift)
-                t_off = max(t_on + 12, t_off + c_shift)
+                t_off = max(t_on + 16 if piano_human_active else t_on + 12, t_off + c_shift)
 
             track.notes.append(
                 RealizedNote(

@@ -66,8 +66,9 @@ PYTHONPATH=src python3 -m sheet2midi convert examples/solo_trumpet_expressive.js
 # Inspect tempo events, velocities, CC curves, and note counts
 PYTHONPATH=src python3 -m sheet2midi inspect out.mid
 
-# Convert a polyphonic multi staff piano MusicXML file
+# Convert a polyphonic multi staff piano MusicXML file or the Bach Prelude in C fixture
 PYTHONPATH=src python3 -m sheet2midi convert examples/piano_polyphonic.musicxml -o piano.mid --strict
+PYTHONPATH=src python3 -m sheet2midi convert examples/bach_prelude_c_bwv846.json -o bwv846.mid --strict
 ```
 
 ## CLI Reference

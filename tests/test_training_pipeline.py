@@ -509,6 +509,55 @@ class TestTrainingPipeline(unittest.TestCase):
         self.assertEqual(verify_midi(info), [])
         self.assertEqual(info["unclosed_notes"], 0)
 
+    def test_bach_bwv846_and_piano_voicing_chord_roll(self) -> None:
+        from sheet2midi.ingest.musicxml import load_musicxml
+        from sheet2midi.verify.validator import validate_score
+
+        repo_root = Path(__file__).resolve().parents[1]
+        bach = ScoreIR.load_json(repo_root / "examples" / "bach_prelude_c_bwv846.json")
+        v_rep = validate_score(bach)
+        self.assertTrue(v_rep.ok)
+        self.assertEqual(len(v_rep.errors), 0)
+
+        fake = _FakeRolling5ChForecaster()
+        bach_human = realize_score(
+            bach,
+            ppq=960,
+            curve_model="timestral-5m",
+            curve_strength=0.75,
+            curve_temperature=0.6,
+            curve_rubato=1.65,
+            curve_bloom=0.5,
+            curve_forecaster=fake,
+        )
+        self.assertGreater(len(bach_human.tempo_events), 5)
+        b_info = parse_midi(write_midi(bach_human))
+        self.assertEqual(verify_midi(b_info), [])
+        self.assertEqual(b_info["unclosed_notes"], 0)
+
+        # Verify piano voicing and subtle chord micro roll on polyphonic fixture
+        piano = load_musicxml(repo_root / "examples" / "piano_polyphonic.musicxml")
+        p_base = realize_score(piano, ppq=960)
+        p_human = realize_score(
+            piano,
+            ppq=960,
+            curve_model="timestral-5m",
+            curve_strength=0.8,
+            curve_temperature=0.5,
+            curve_rubato=1.5,
+            curve_forecaster=fake,
+        )
+        p_info = parse_midi(write_midi(p_human))
+        self.assertEqual(verify_midi(p_info), [])
+
+        high_vels = [n.velocity for n in p_human.tracks[0].notes if n.pitch >= 72]
+        low_vels = [n.velocity for n in p_human.tracks[0].notes if n.pitch <= 55]
+        self.assertGreater(sum(high_vels) / len(high_vels), sum(low_vels) / len(low_vels) + 6.0)
+        # Simultaneous chords in baseline should gain non zero micro roll spread
+        base_bar1_onsets = {n.tick_on for n in p_base.tracks[0].notes if 0 <= n.tick_on < 20}
+        human_bar1_onsets = {n.tick_on for n in p_human.tracks[0].notes if 0 <= n.tick_on < 120}
+        self.assertGreater(len(human_bar1_onsets), len(base_bar1_onsets))
+
     def test_finetune_without_optional_deps_errors_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict("sys.modules", {"timestral": None}):
