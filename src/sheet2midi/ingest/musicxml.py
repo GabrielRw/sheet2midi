@@ -62,7 +62,13 @@ _ORNAMENT_TAGS: dict[str, str] = {
 
 _TEMPO_WORD_RE = re.compile(
     r"\b(grave|largo|larghetto|adagio|andante|andantino|moderato|allegretto|allegro|vivace|presto|prestissimo|"
-    r"rit\.?|ritardando|rall\.?|rallentando|allargando|stringendo|accel\.?|accelerando|a tempo|tempo i|tempo primo)\b",
+    r"rit\.?|ritardando|rall\.?|rallentando|allargando|stringendo|accel\.?|accelerando|"
+    r"meno mosso|poco meno|più mosso|piu mosso|a tempo|tempo i|tempo primo|stesso tempo)\b|i°\s*tempo",
+    re.IGNORECASE,
+)
+
+_NEGATED_TEMPO_RE = re.compile(
+    r"\b(?:sans|senza|non)\s+(?:ralentir|rall\.?|rit\.?|ritardando|string\.?|stringendo|accel\.?|accelerando|allarg\.?)",
     re.IGNORECASE,
 )
 
@@ -181,10 +187,12 @@ def _parse_part_list(root: ET.Element) -> dict[str, dict[str, Union[str, int]]]:
 
 
 def _curve_kind_from_text(text: str) -> str | None:
+    if _NEGATED_TEMPO_RE.search(text):
+        return None
     low = text.lower()
     if any(k in low for k in ("rit", "rall", "allarg", "reten", "slarg")):
         return "rit"
-    if any(k in low for k in ("accel", "string", "piu mosso", "più mosso")):
+    if any(k in low for k in ("accel", "string")):
         return "accel"
     return None
 
@@ -323,6 +331,13 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                     staff_text = child.findtext("staff")
                     dir_staff = int(staff_text) if staff_text is not None else None
 
+                    dir_met_bpm: float | None = None
+                    dir_met_unit: Fraction = Fraction(1)
+                    dir_sound_bpm: float | None = None
+                    dir_words_bpm: float | None = None
+                    dir_words_texts: list[str] = []
+                    dir_curve: str | None = None
+
                     for dir_type in child.findall("direction-type"):
                         # Dynamics
                         dyn_el = dir_type.find("dynamics")
@@ -387,14 +402,8 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                                 try:
                                     bpm = float(re.sub(r"[^0-9.]", "", per_min_text))
                                     if bpm > 0:
-                                        tempo_marks.append(
-                                            TempoMark(
-                                                measure=m_num,
-                                                onset=dir_onset,
-                                                bpm=bpm,
-                                                beat_unit=_beat_unit_from_name(bu_name, bu_dotted),
-                                            )
-                                        )
+                                        dir_met_bpm = bpm
+                                        dir_met_unit = _beat_unit_from_name(bu_name, bu_dotted)
                                 except ValueError:
                                     pass
 
@@ -411,28 +420,16 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                                     above=(child.get("placement", "").lower() == "above"),
                                 )
                             )
-                            if part_idx == 0:
+                            if part_idx == 0 and not _NEGATED_TEMPO_RE.search(text):
                                 curve = _curve_kind_from_text(text)
                                 mm_match = _METRONOME_TEXT_RE.search(text)
                                 if mm_match:
-                                    tempo_marks.append(
-                                        TempoMark(
-                                            measure=m_num,
-                                            onset=dir_onset,
-                                            bpm=float(mm_match.group(1)),
-                                            text=text,
-                                        )
-                                    )
+                                    dir_words_bpm = float(mm_match.group(1))
+                                    dir_words_texts.append(text)
                                 elif _TEMPO_WORD_RE.search(text):
-                                    tempo_marks.append(
-                                        TempoMark(
-                                            measure=m_num,
-                                            onset=dir_onset,
-                                            text=text,
-                                            curve=curve,
-                                            target_ratio=0.72 if curve == "rit" else (1.22 if curve == "accel" else None),
-                                        )
-                                    )
+                                    dir_words_texts.append(text)
+                                    if curve is not None:
+                                        dir_curve = curve
 
                         # Segno / Coda direction symbols
                         if dir_type.find("segno") is not None and "segno" not in measure.navigation:
@@ -447,7 +444,7 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                             try:
                                 bpm = float(sound_el.get("tempo") or "0")
                                 if bpm > 0:
-                                    tempo_marks.append(TempoMark(measure=m_num, onset=dir_onset, bpm=bpm))
+                                    dir_sound_bpm = bpm
                             except ValueError:
                                 pass
                         if sound_el.get("dacapo", "").lower() == "yes" and "da_capo" not in measure.navigation:
@@ -458,6 +455,27 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                             measure.navigation.append("fine")
                         if sound_el.get("tocoda") and "to_coda" not in measure.navigation:
                             measure.navigation.append("to_coda")
+
+                    if part_idx == 0:
+                        chosen_bpm = (
+                            dir_met_bpm
+                            if dir_met_bpm is not None
+                            else (dir_sound_bpm if dir_sound_bpm is not None else dir_words_bpm)
+                        )
+                        chosen_unit = dir_met_unit if dir_met_bpm is not None else Fraction(1)
+                        combined_text = " ".join(dir_words_texts).strip() or None
+                        if chosen_bpm is not None or combined_text is not None or dir_curve is not None:
+                            tempo_marks.append(
+                                TempoMark(
+                                    measure=m_num,
+                                    onset=dir_onset,
+                                    bpm=chosen_bpm,
+                                    beat_unit=chosen_unit,
+                                    text=combined_text,
+                                    curve=dir_curve,
+                                    target_ratio=0.72 if dir_curve == "rit" else (1.22 if dir_curve == "accel" else None),
+                                )
+                            )
 
                 elif tag == "barline":
                     rep = child.find("repeat")
@@ -512,14 +530,25 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                                 prev_ev = candidate
                                 break
                         if prev_ev is not None:
-                            prev_ev.pitches.append(_parse_pitch(pitch_el))
-                            # Merge any chord level ties
-                            for tie_el in child.findall("tie"):
-                                t_type = (tie_el.get("type") or "").lower()
-                                if t_type == "start":
-                                    prev_ev.tie_start = True
-                                elif t_type == "stop":
-                                    prev_ev.tie_stop = True
+                            chord_ties = {(t.get("type") or "").lower() for t in child.findall("tie")}
+                            ch_nots = child.find("notations")
+                            if ch_nots is not None:
+                                for tied_el in ch_nots.findall("tied"):
+                                    t_type = (tied_el.get("type") or "").lower()
+                                    if t_type:
+                                        chord_ties.add(t_type)
+                            # Move any event level flags on the anchor pitch before clearing them
+                            if prev_ev.pitches and (prev_ev.tie_start or prev_ev.tie_stop):
+                                if prev_ev.tie_start:
+                                    prev_ev.pitches[0].tie_start = True
+                                if prev_ev.tie_stop:
+                                    prev_ev.pitches[0].tie_stop = True
+                                prev_ev.tie_start = False
+                                prev_ev.tie_stop = False
+                            chord_pitch = _parse_pitch(pitch_el)
+                            chord_pitch.tie_start = "start" in chord_ties
+                            chord_pitch.tie_stop = "stop" in chord_ties
+                            prev_ev.pitches.append(chord_pitch)
                             continue
 
                     event_counter += 1
@@ -569,6 +598,10 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                             t_type = (tied_el.get("type") or "").lower()
                             if t_type:
                                 tie_types.add(t_type)
+
+                    if pitches:
+                        pitches[0].tie_start = "start" in tie_types
+                        pitches[0].tie_stop = "stop" in tie_types
 
                     graces = pending_graces.pop((voice, staff), []) if not is_rest else []
                     lyric_text = child.findtext("lyric/text")

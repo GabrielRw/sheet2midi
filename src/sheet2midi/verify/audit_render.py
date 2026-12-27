@@ -135,9 +135,9 @@ def export_musicxml(score: ScoreIR, out_path: Union[str, Path]) -> Path:
                                 ET.SubElement(pel, "alter").text = str(pitch.alter)
                             ET.SubElement(pel, "octave").text = str(pitch.octave)
                             ET.SubElement(n_el, "duration").text = str(ev_dur_ticks)
-                            if ev.tie_stop:
+                            if pitch.tie_stop or ev.tie_stop:
                                 ET.SubElement(n_el, "tie", type="stop")
-                            if ev.tie_start:
+                            if pitch.tie_start or ev.tie_start:
                                 ET.SubElement(n_el, "tie", type="start")
                             ET.SubElement(n_el, "voice").text = voice
                             nt = _duration_type(ev.duration)

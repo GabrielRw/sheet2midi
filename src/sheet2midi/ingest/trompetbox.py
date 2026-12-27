@@ -38,6 +38,11 @@ _ARBAN_TOKEN_RE = re.compile(
     r"^(_)?([CDEFGABRcdefgab])([#bn]?)(\d?)(?::([234]))?(?:([>^!.\-=])(\+)?)?(~)?$"
 )
 
+_NEGATED_TEMPO_RE = re.compile(
+    r"\b(?:sans|senza|non)\s+(?:ralentir|rall\.?|rit\.?|ritardando|string\.?|stringendo|accel\.?|accelerando|allarg\.?)",
+    re.IGNORECASE,
+)
+
 
 def _key_signature_map(fifths: int) -> dict[str, int]:
     sig: dict[str, int] = {}
@@ -67,32 +72,10 @@ def _extract_js_object(text: str, marker_re: str) -> dict[str, Any]:
     start = text.find("{", m.end())
     if start < 0:
         raise ValueError("Missing opening brace for JS object")
-    depth = 0
-    in_str = False
-    esc = False
-    end = -1
-    for i in range(start, len(text)):
-        ch = text[i]
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                in_str = False
-        else:
-            if ch == '"':
-                in_str = True
-            elif ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    end = i + 1
-                    break
-    if end < 0:
-        raise ValueError("Unterminated JS object literal")
-    return json.loads(text[start:end])
+    obj, _ = json.JSONDecoder().raw_decode(text, start)
+    if not isinstance(obj, dict):
+        raise ValueError("Expected JSON object literal")
+    return obj
 
 
 def _clean_tuplet_duration(val: Union[int, float, Fraction], pulse: Fraction = Fraction(1)) -> Fraction:
@@ -399,12 +382,13 @@ def _build_score_from_charlier_data(
         onset_q = ref[1] if ref else Fraction(0)
         expressions.append(ExpressionMark(measure=b_num, onset=onset_q, text=text, above=above))
         low = text.lower()
-        if any(k in low for k in ("rit", "rall", "reten", "allarg")):
-            tempo_marks.append(TempoMark(measure=b_num, onset=onset_q, text=text, curve="rit", target_ratio=0.72))
-        elif any(k in low for k in ("string", "accel")):
-            tempo_marks.append(TempoMark(measure=b_num, onset=onset_q, text=text, curve="accel", target_ratio=1.2))
-        elif "a tempo" in low or "tempo i" in low:
-            tempo_marks.append(TempoMark(measure=b_num, onset=onset_q, text=text))
+        if not _NEGATED_TEMPO_RE.search(text):
+            if any(k in low for k in ("rit", "rall", "reten", "allarg")):
+                tempo_marks.append(TempoMark(measure=b_num, onset=onset_q, text=text, curve="rit", target_ratio=0.72))
+            elif any(k in low for k in ("string", "accel")):
+                tempo_marks.append(TempoMark(measure=b_num, onset=onset_q, text=text, curve="accel", target_ratio=1.2))
+            elif any(k in low for k in ("a tempo", "tempo i", "tempo primo", "i° tempo", "stesso tempo", "meno mosso", "poco meno", "più mosso", "piu mosso")):
+                tempo_marks.append(TempoMark(measure=b_num, onset=onset_q, text=text))
 
     part = Part(
         id="P1",

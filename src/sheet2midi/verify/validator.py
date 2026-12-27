@@ -214,22 +214,23 @@ def validate_score(score: ScoreIR) -> ValidationReport:
                 for ev in ordered:
                     if ev.is_rest:
                         continue
-                    midis = {p.midi for p in ev.pitches}
                     pending = open_ties.setdefault(vs, set())
-                    if ev.tie_stop:
-                        unmatched = midis - pending
+                    stop_midis = {p.midi for p in ev.pitches if p.tie_stop or ev.tie_stop}
+                    start_midis = {p.midi for p in ev.pitches if p.tie_start or ev.tie_start}
+                    if stop_midis:
+                        unmatched = stop_midis - pending
                         if not pending or unmatched:
                             issues.append(
                                 ValidationIssue(
                                     "warning",
                                     "TIE_ORPHAN_STOP",
-                                    f"tie_stop without matching preceding tie_start for MIDI {sorted(unmatched or midis)}.",
+                                    f"tie_stop without matching preceding tie_start for MIDI {sorted(unmatched or stop_midis)}.",
                                     f"{loc_m}:{ev.id}",
                                 )
                             )
-                        pending -= midis
-                    if ev.tie_start:
-                        pending |= midis
+                        pending -= stop_midis
+                    if start_midis:
+                        pending |= start_midis
 
         # Dangling tie_start at end of part
         for vs, pending in open_ties.items():

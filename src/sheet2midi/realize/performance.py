@@ -32,6 +32,12 @@ class RealizedCC:
 
 
 @dataclass
+class RealizedLyric:
+    tick: int
+    text: str
+
+
+@dataclass
 class RealizedTrack:
     name: str
     channel: int
@@ -39,6 +45,7 @@ class RealizedTrack:
     profile_name: str
     notes: list[RealizedNote] = field(default_factory=list)
     ccs: list[RealizedCC] = field(default_factory=list)
+    lyrics: list[RealizedLyric] = field(default_factory=list)
 
 
 @dataclass
@@ -121,14 +128,21 @@ def _realize_part(
     part: Part,
     profile: InstrumentProfile,
     unrolled: list[UnrolledMeasure],
+    play_notes: list,
+    slur_spans: list[tuple[Fraction, Fraction]],
     tempo_map: TempoMap,
     ppq: int,
     rng: random.Random,
     humanize: float,
+    channel: int,
+    profile_overridden: bool = False,
 ) -> RealizedTrack:
-    channel = max(0, min(15, part.midi_channel))
-    program = profile.gm_program if part.midi_program == 0 and profile.gm_program != 0 else part.midi_program
-    transpose = profile.transpose_semitones if part.transpose_semitones == 0 and profile.transpose_semitones != 0 else part.transpose_semitones
+    if profile_overridden:
+        program = profile.gm_program
+        transpose = profile.transpose_semitones
+    else:
+        program = profile.gm_program if part.midi_program == 0 and profile.gm_program != 0 else part.midi_program
+        transpose = profile.transpose_semitones if part.transpose_semitones == 0 and profile.transpose_semitones != 0 else part.transpose_semitones
 
     track = RealizedTrack(
         name=part.name,
@@ -137,16 +151,15 @@ def _realize_part(
         profile_name=profile.name,
     )
 
-    dyn_planner = DynamicCurvePlanner(part, unrolled, default_dynamic="mf")
-    play_notes, slur_spans = build_play_notes(part, unrolled)
-
-    # Apply fermatas to global tempo map once (first part drives fermatas cleanly)
-    for pn in play_notes:
-        if "fermata" in pn.ornaments:
-            tempo_map.apply_fermata(pn.onset, pn.onset + pn.duration, ratio=0.48)
+    staff_count = max(1, part.staves)
+    default_planner = DynamicCurvePlanner(part, unrolled, default_dynamic="mf")
+    planners: dict[int, DynamicCurvePlanner] = {
+        s: DynamicCurvePlanner(part, unrolled, default_dynamic="mf", staff=s)
+        for s in range(1, staff_count + 1)
+    }
 
     # Initial controller values
-    init_cc_val = level_to_cc(dyn_planner.level_at(Fraction(0)))
+    init_cc_val = level_to_cc(planners.get(1, default_planner).level_at(Fraction(0)))
     track.ccs.append(RealizedCC(tick=0, channel=channel, controller=7, value=100))
     track.ccs.append(RealizedCC(tick=0, channel=channel, controller=10, value=64))
     for cc_num in profile.cc_dynamics:
@@ -200,9 +213,15 @@ def _realize_part(
 
         onset_q = pn.onset
         dur_q = pn.duration
+        dyn_planner = planners.get(pn.staff, default_planner)
         dyn_lvl = dyn_planner.level_at(onset_q)
-        base_vel = level_to_velocity(dyn_lvl)
+        spike_lvl = dyn_planner.spike_level_at(onset_q)
+        vel_lvl = spike_lvl if spike_lvl is not None else dyn_lvl
+        base_vel = level_to_velocity(vel_lvl)
         gate, vel_delta = _articulation_shape(pn.articulations, profile.default_gate)
+        arts_low = {a.lower() for a in pn.articulations}
+        if pn.slurred_from_prev and "accent" not in arts_low and "marcato" not in arts_low:
+            vel_delta -= 4
 
         # Optional keyswitch before note onset
         if profile.keyswitches:
@@ -227,6 +246,10 @@ def _realize_part(
             track.notes.append(
                 RealizedNote(tick_on=t_on, tick_off=t_off, channel=channel, pitch=_clamp_midi(g_midi + transpose), velocity=vel)
             )
+
+        # Emit lyric meta event when present
+        if pn.lyric:
+            track.lyrics.append(RealizedLyric(tick=_q_to_tick(main_onset_q, ppq), text=pn.lyric))
 
         # Apply breath gap shortening
         if pn.breath_after:
@@ -278,7 +301,7 @@ def _realize_part(
                 note_len = raw_len + max(0, profile.legato_overlap_ticks // 2)
             else:
                 note_len = max(12, round(raw_len * (1.0 if is_ornamented else gate)))
-                if pn.slurred_from_prev and o_idx == len(orn_events) - 1 and not pn.breath_after:
+                if pn.slurred_to_next and o_idx == len(orn_events) - 1 and not pn.breath_after:
                     note_len = max(note_len, raw_len + profile.legato_overlap_ticks)
             t_off = t_on + note_len
 
@@ -339,18 +362,66 @@ def realize_score(
 
     overrides = profile_overrides or {}
     rng = random.Random(seed)
-    lead_unrolled = unroll_part_measures(score.parts[0].measures)
+
+    # Pre unroll all parts and build play notes so shared fermatas are merged once globally
+    prepared: list[tuple[Part, list[UnrolledMeasure], list, list[tuple[Fraction, Fraction]]]] = []
+    raw_fermatas: list[tuple[Fraction, Fraction]] = []
+    for part in score.parts:
+        unrolled = unroll_part_measures(part.measures)
+        play_notes, slur_spans = build_play_notes(part, unrolled)
+        prepared.append((part, unrolled, play_notes, slur_spans))
+        for pn in play_notes:
+            if "fermata" in pn.ornaments:
+                raw_fermatas.append((pn.onset, pn.onset + pn.duration))
+
+    lead_unrolled = prepared[0][1]
     tempo_map = TempoMap(score, lead_unrolled, default_bpm=default_bpm)
+    if raw_fermatas:
+        raw_fermatas.sort(key=lambda sp: sp[0])
+        merged_fermatas: list[tuple[Fraction, Fraction]] = [raw_fermatas[0]]
+        for s_q, e_q in raw_fermatas[1:]:
+            prev_s, prev_e = merged_fermatas[-1]
+            if s_q <= prev_e + Fraction(1, 32):
+                merged_fermatas[-1] = (prev_s, max(prev_e, e_q))
+            else:
+                merged_fermatas.append((s_q, e_q))
+        for s_q, e_q in merged_fermatas:
+            tempo_map.apply_fermata(s_q, e_q, ratio=0.48)
+
     time_sigs, key_sigs = _collect_meta_events(lead_unrolled, ppq)
+
+    # Auto allocate non colliding non percussion MIDI channels
+    channel_pool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
+    used_channels: set[int] = set()
 
     tracks: list[RealizedTrack] = []
     max_tick = _q_to_tick(tempo_map.total_quarters, ppq)
 
-    for idx, part in enumerate(score.parts):
-        unrolled = lead_unrolled if idx == 0 else unroll_part_measures(part.measures)
+    for idx, (part, unrolled, play_notes, slur_spans) in enumerate(prepared):
+        pref_ch = max(0, min(15, part.midi_channel))
+        if pref_ch != 9 and pref_ch not in used_channels:
+            channel = pref_ch
+        else:
+            free = next((c for c in channel_pool if c not in used_channels), None)
+            channel = free if free is not None else channel_pool[idx % len(channel_pool)]
+        used_channels.add(channel)
+
+        profile_overridden = part.id in overrides or "*" in overrides
         prof_name = overrides.get(part.id) or overrides.get("*") or part.instrument
         profile = resolve_profile(prof_name)
-        track = _realize_part(part, profile, unrolled, tempo_map, ppq, rng, humanize)
+        track = _realize_part(
+            part,
+            profile,
+            unrolled,
+            play_notes,
+            slur_spans,
+            tempo_map,
+            ppq,
+            rng,
+            humanize,
+            channel=channel,
+            profile_overridden=profile_overridden,
+        )
         if track.notes:
             max_tick = max(max_tick, max(n.tick_off for n in track.notes))
         tracks.append(track)

@@ -12,6 +12,7 @@ from .ornaments import (
 )
 from .performance import (
     RealizedCC,
+    RealizedLyric,
     RealizedNote,
     RealizedPerformance,
     RealizedTrack,
@@ -39,6 +40,7 @@ __all__ = [
     "build_play_notes",
     "RealizedNote",
     "RealizedCC",
+    "RealizedLyric",
     "RealizedTrack",
     "RealizedPerformance",
     "realize_score",

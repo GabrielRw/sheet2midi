@@ -68,6 +68,8 @@ class Pitch:
     step: str
     alter: int = 0
     octave: int = 4
+    tie_start: bool = False
+    tie_stop: bool = False
 
     @classmethod
     def from_components(cls, step: str, alter: int = 0, octave: int = 4) -> Pitch:
@@ -122,17 +124,28 @@ class Pitch:
         }
         if self.alter:
             d["alter"] = self.alter
+        if self.tie_start:
+            d["tie_start"] = True
+        if self.tie_stop:
+            d["tie_stop"] = True
         return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Pitch:
+        tie_start = bool(data.get("tie_start", False))
+        tie_stop = bool(data.get("tie_stop", False))
         if "step" in data and "octave" in data:
             alter = int(data.get("alter", 0))
             p = cls.from_components(data["step"], alter, int(data["octave"]))
             if "midi" in data:
                 p.midi = int(data["midi"])
+            p.tie_start = tie_start
+            p.tie_stop = tie_stop
             return p
-        return cls.from_midi(int(data["midi"]))
+        p = cls.from_midi(int(data["midi"]))
+        p.tie_start = tie_start
+        p.tie_stop = tie_stop
+        return p
 
 
 @dataclass

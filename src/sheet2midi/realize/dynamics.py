@@ -5,6 +5,7 @@ Generalized from TrompetBox trumpet-synth.js buildDynamicPlan().
 
 from __future__ import annotations
 
+import bisect
 import re
 from fractions import Fraction
 
@@ -32,6 +33,7 @@ DYNAMIC_LEVEL: dict[str, float] = {
     "pf": 2.0,
 }
 
+_SPIKE_MARKS: frozenset[str] = frozenset({"sf", "sfz", "fz", "rf", "rfz", "sffz"})
 _CRESC_RE = re.compile(r"cresc", re.IGNORECASE)
 _DIM_RE = re.compile(r"dim|decresc|morendo|smorz|perdend", re.IGNORECASE)
 
@@ -57,30 +59,49 @@ def level_to_cc(level: float) -> int:
 class DynamicCurvePlanner:
     """Resolve continuous dynamic level at any global quarter offset."""
 
-    def __init__(self, part: Part, unrolled: list[UnrolledMeasure], default_dynamic: str = "mf") -> None:
+    def __init__(
+        self,
+        part: Part,
+        unrolled: list[UnrolledMeasure],
+        default_dynamic: str = "mf",
+        staff: int | None = None,
+    ) -> None:
         self.default_level = dynamic_to_level(default_dynamic, 4.0)
+        self.staff = staff
         # Map measure_number -> list of global_start offsets (for repeated measures)
         m_starts: dict[int, list[Fraction]] = {}
         for um in unrolled:
             m_starts.setdefault(um.measure.number, []).append(um.global_start)
 
-        # Anchor points: (global_quarter, level, mark_lower)
+        # Ambient anchor points: (global_quarter, level, mark_lower)
+        # Single onset spikes (sfz, sf, fz, rf, rfz, sffz) live in self._spikes
         self._marks: list[tuple[Fraction, float, str]] = []
+        self._spikes: list[tuple[Fraction, float, str]] = []
         self._fp_points: list[Fraction] = []
         for dm in part.dynamics:
+            if staff is not None and dm.staff is not None and dm.staff != staff:
+                continue
             for m_start in m_starts.get(dm.measure, []):
                 g_q = m_start + dm.onset
                 mark_low = dm.mark.strip().lower()
                 lvl = dynamic_to_level(mark_low, self.default_level)
+                if mark_low in _SPIKE_MARKS:
+                    self._spikes.append((g_q, lvl, mark_low))
+                    continue
                 self._marks.append((g_q, lvl, mark_low))
                 if mark_low == "fp":
                     self._fp_points.append(g_q)
         self._marks.sort(key=lambda item: item[0])
+        self._spikes.sort(key=lambda item: item[0])
+        self._mark_qs: list[Fraction] = [m[0] for m in self._marks]
+        self._spike_qs: list[Fraction] = [s[0] for s in self._spikes]
 
         # Hairpin ramps: (start_q, end_q, start_lvl, end_lvl)
         self._ramps: list[tuple[Fraction, Fraction, float, float]] = []
         covered_starts: set[Fraction] = set()
         for hp in part.hairpins:
+            if staff is not None and hp.staff is not None and hp.staff != staff:
+                continue
             starts = m_starts.get(hp.start_measure, [])
             ends = m_starts.get(hp.end_measure, [])
             if not starts or not ends:
@@ -133,25 +154,37 @@ class DynamicCurvePlanner:
         self._ramps.sort(key=lambda r: r[0])
 
     def _base_level_at(self, q: Fraction) -> float:
-        lvl = self.default_level
-        for m_q, m_lvl, m_mark in self._marks:
-            if m_q <= q:
-                if m_mark == "fp" and q > m_q + Fraction(1, 4):
-                    lvl = DYNAMIC_LEVEL["p"]
-                else:
-                    lvl = m_lvl
-            else:
-                break
-        return lvl
+        idx = bisect.bisect_right(self._mark_qs, q) - 1
+        if idx < 0:
+            return self.default_level
+        m_q, m_lvl, m_mark = self._marks[idx]
+        if m_mark == "fp" and q > m_q + Fraction(1, 4):
+            return DYNAMIC_LEVEL["p"]
+        return m_lvl
+
+    def spike_level_at(self, q: Fraction, tol: Fraction = Fraction(1, 32)) -> float | None:
+        """Return single onset accent spike level (sfz, sf, fz, rf, rfz, sffz) near q."""
+        if not self._spike_qs:
+            return None
+        pos = bisect.bisect_left(self._spike_qs, q - tol)
+        best_lvl: float | None = None
+        while pos < len(self._spike_qs) and self._spike_qs[pos] <= q + tol:
+            lvl = self._spikes[pos][1]
+            if best_lvl is None or lvl > best_lvl:
+                best_lvl = lvl
+            pos += 1
+        return best_lvl
 
     def _explicit_level_near(self, target_q: Fraction, tol: Fraction) -> float | None:
+        pos = bisect.bisect_left(self._mark_qs, target_q - tol)
         best_lvl: float | None = None
         best_dist = tol + Fraction(1)
-        for m_q, m_lvl, _ in self._marks:
-            dist = abs(m_q - target_q)
+        while pos < len(self._mark_qs) and self._mark_qs[pos] <= target_q + tol:
+            dist = abs(self._mark_qs[pos] - target_q)
             if dist <= tol and dist < best_dist:
                 best_dist = dist
-                best_lvl = m_lvl
+                best_lvl = self._marks[pos][1]
+            pos += 1
         return best_lvl
 
     def level_at(self, q: Fraction) -> float:
@@ -164,7 +197,8 @@ class DynamicCurvePlanner:
 
         # Check if we are in the post ramp hold region before the next explicit mark
         lvl = self._base_level_at(q)
-        last_mark_q = max((m_q for m_q, _, _ in self._marks if m_q <= q), default=Fraction(-1))
+        idx = bisect.bisect_right(self._mark_qs, q) - 1
+        last_mark_q = self._mark_qs[idx] if idx >= 0 else Fraction(-1)
         for s_q, e_q, _, e_lvl in self._ramps:
             if e_q < q and e_q >= last_mark_q:
                 lvl = e_lvl

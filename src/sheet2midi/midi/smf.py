@@ -66,7 +66,10 @@ def write_midi(performance: RealizedPerformance, out_path: Union[str, Path, None
     seq += 1
 
     for tick, num, den in performance.time_sigs:
-        den_pow = max(0, int(round(math.log2(max(1, den)))))
+        if den > 0 and (den & (den - 1)) == 0:
+            den_pow = max(0, min(6, int(round(math.log2(den)))))
+        else:
+            den_pow = 2
         payload = bytes([max(1, min(255, num)), den_pow, 24, 8])
         conductor.append((tick, 1, seq, _meta_event(0x58, payload)))
         seq += 1
@@ -107,6 +110,12 @@ def write_midi(performance: RealizedPerformance, out_path: Union[str, Path, None
             c_num = max(0, min(127, cc.controller))
             c_val = max(0, min(127, cc.value))
             ev_list.append((max(0, cc.tick), 2, seq, bytes([0xB0 | ch, c_num, c_val])))
+            seq += 1
+
+        # Lyric meta events (0xFF 0x05, priority 2)
+        for lyr in r_track.lyrics:
+            l_bytes = lyr.text.encode("utf-8", errors="replace")[:120]
+            ev_list.append((max(0, lyr.tick), 2, seq, _meta_event(0x05, l_bytes)))
             seq += 1
 
         # Flatten notes and prevent unclosed overlapping identical pitches on the same channel
@@ -179,6 +188,7 @@ def parse_midi(data: bytes) -> dict[str, Any]:
     time_signatures: list[dict[str, int]] = []
     key_signatures: list[dict[str, int]] = []
     markers: list[dict[str, Any]] = []
+    lyrics: list[dict[str, Any]] = []
     tracks_info: list[dict[str, Any]] = []
     max_tick = 0
     negative_deltas = 0
@@ -201,6 +211,7 @@ def parse_midi(data: bytes) -> dict[str, Any]:
         cc_counts: dict[int, int] = {}
         active_notes: dict[tuple[int, int], int] = {}
         note_count = 0
+        lyric_count = 0
         pitches: list[int] = []
         velocities: list[int] = []
 
@@ -227,6 +238,9 @@ def parse_midi(data: bytes) -> dict[str, Any]:
                 pos += m_len
                 if meta_type == 0x03:
                     t_name = payload.decode("utf-8", errors="replace")
+                elif meta_type == 0x05:
+                    lyric_count += 1
+                    lyrics.append({"track": t_idx, "tick": cur_tick, "text": payload.decode("utf-8", errors="replace")})
                 elif meta_type == 0x06:
                     markers.append({"tick": cur_tick, "text": payload.decode("utf-8", errors="replace")})
                 elif meta_type == 0x51 and len(payload) == 3:
@@ -285,6 +299,7 @@ def parse_midi(data: bytes) -> dict[str, Any]:
                 "velocity_min": min(velocities) if velocities else None,
                 "velocity_max": max(velocities) if velocities else None,
                 "cc_counts": {str(k): v for k, v in sorted(cc_counts.items())},
+                "lyric_count": lyric_count,
                 "unclosed_notes": unclosed,
             }
         )
@@ -308,8 +323,38 @@ def parse_midi(data: bytes) -> dict[str, Any]:
         "time_signatures": time_signatures,
         "key_signatures": key_signatures,
         "markers": markers,
+        "lyric_count": len(lyrics),
+        "lyrics": lyrics,
         "tracks": tracks_info,
     }
+
+
+def verify_midi(info: dict[str, Any]) -> list[str]:
+    """Check SMF inspection output for structural and musical bugs."""
+    issues: list[str] = []
+    if info.get("format") != 1:
+        issues.append(f"Expected SMF format 1, got {info.get('format')}.")
+    if info.get("track_count", 0) < 1:
+        issues.append("MIDI file contains no tracks.")
+    if info.get("unclosed_notes", 0) != 0:
+        issues.append(f"MIDI file has {info.get('unclosed_notes')} unclosed note(s).")
+    if info.get("negative_deltas", 0) != 0:
+        issues.append(f"MIDI file has {info.get('negative_deltas')} negative delta(s).")
+    if not info.get("time_signatures"):
+        issues.append("MIDI file is missing time signature meta events.")
+    if not info.get("tempo_changes"):
+        issues.append("MIDI file is missing tempo meta events.")
+    for tr in info.get("tracks", []):
+        if tr.get("note_count", 0) > 0:
+            p_min = tr.get("pitch_min")
+            p_max = tr.get("pitch_max")
+            v_min = tr.get("velocity_min")
+            v_max = tr.get("velocity_max")
+            if p_min is None or p_min < 0 or p_max is None or p_max > 127:
+                issues.append(f"Track {tr.get('index')} has out of range pitch bounds: {p_min}..{p_max}.")
+            if v_min is None or v_min < 1 or v_max is None or v_max > 127:
+                issues.append(f"Track {tr.get('index')} has out of range velocity bounds: {v_min}..{v_max}.")
+    return issues
 
 
 def inspect_midi(path: Union[str, Path]) -> dict[str, Any]:
