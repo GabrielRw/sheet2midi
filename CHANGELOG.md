@@ -2,6 +2,12 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.4.5 (2026-12-27)
+
+### Fixed
+
+* Enabled syncopated lag `CC64` sustain pedaling identically for both baseline and Timestral curve realizations in `sheet2midi.realize.performance`, removing a confound from A/B comparisons so Timestral evaluations isolate purely model predicted velocity, micro timing, and finger legato differences.
+
 ## 0.4.4 (2026-12-27)
 
 ### Added

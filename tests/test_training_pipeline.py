@@ -599,6 +599,13 @@ class TestTrainingPipeline(unittest.TestCase):
         lh_base = [n for n in base.tracks[0].notes if n.pitch <= 55]
         self.assertTrue(all(n.velocity <= 55 for n in lh_base), lh_base)
 
+        bar2_tick = 4 * 960
+        base_cc64 = [(cc.tick, cc.value) for cc in base.tracks[0].ccs if cc.controller == 64]
+        up_base = [t for t, v in base_cc64 if v == 0 and bar2_tick < t < bar2_tick + 960]
+        down_base = [t for t, v in base_cc64 if v == 127 and bar2_tick < t < bar2_tick + 960]
+        self.assertTrue(up_base and down_base, base_cc64)
+        self.assertGreater(down_base[0], up_base[0])
+
         fake = _FakeRolling5ChForecaster()
         curved = realize_score(
             score,
@@ -608,12 +615,9 @@ class TestTrainingPipeline(unittest.TestCase):
             curve_strength=0.6,
             curve_forecaster=fake,
         )
-        bar2_tick = 4 * 960
         cc64 = [(cc.tick, cc.value) for cc in curved.tracks[0].ccs if cc.controller == 64]
-        up_change = [t for t, v in cc64 if v == 0 and bar2_tick < t < bar2_tick + 960]
-        down_change = [t for t, v in cc64 if v == 127 and bar2_tick < t < bar2_tick + 960]
-        self.assertTrue(up_change and down_change, cc64)
-        self.assertGreater(down_change[0], up_change[0])
+        # Strictly controlled A/B parity: baseline and rigid tempo Timestral emit identical CC64 ticks
+        self.assertEqual(cc64, base_cc64)
 
     def test_satie_gymnopedie_1_validates_and_realizes(self) -> None:
         from sheet2midi.verify.validator import validate_score
