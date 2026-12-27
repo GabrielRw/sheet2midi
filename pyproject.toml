@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sheet2midi"
+version = "0.1.0"
+description = "Convert sheet music (PDF, images, MusicXML, MXL, and TrompetBox catalogs) into expressive SMF Type 1 MIDI."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+pdf = ["pypdfium2>=4.30", "pillow>=10.0"]
+omr = ["homr>=0.3"]
+render = ["verovio>=4.3"]
+dev = ["pytest>=8.0"]
+all = ["pypdfium2>=4.30", "pillow>=10.0", "homr>=0.3", "verovio>=4.3"]
+
+[project.scripts]
+sheet2midi = "sheet2midi.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

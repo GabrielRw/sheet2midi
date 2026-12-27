@@ -1,0 +1,179 @@
+"""Tempo map realizer handling tempo words, curves (rit./accel.), and fermatas."""
+
+from __future__ import annotations
+
+import re
+from fractions import Fraction
+
+from ..schema import ScoreIR
+from .timeline import UnrolledMeasure
+
+_TEMPO_WORDS: tuple[tuple[str, float], ...] = (
+    ("prestissimo", 184.0),
+    ("presto", 168.0),
+    ("allegro vivace", 148.0),
+    ("allegro brillante", 136.0),
+    ("allegro maestoso", 112.0),
+    ("allegro scherzando", 132.0),
+    ("allegro", 128.0),
+    ("vivace", 144.0),
+    ("allegretto", 108.0),
+    ("moderato", 96.0),
+    ("andantino", 84.0),
+    ("andante cantabile", 72.0),
+    ("andante", 76.0),
+    ("larghetto", 64.0),
+    ("adagio", 60.0),
+    ("largo", 52.0),
+    ("grave", 44.0),
+)
+
+_MM_RE = re.compile(r"(?:M\.?\s*M\.?|=\s*)(\d+(?:\.\d+)?)", re.IGNORECASE)
+
+
+def parse_tempo_text(text: str | None, fallback: float = 100.0) -> float:
+    """Estimate BPM from a classical tempo label or metronome string."""
+    if not text:
+        return fallback
+    mm = _MM_RE.search(text)
+    if mm:
+        val = float(mm.group(1))
+        if 20.0 <= val <= 320.0:
+            return val
+    low = text.lower()
+    for phrase, bpm in _TEMPO_WORDS:
+        if phrase in low:
+            return bpm
+    return fallback
+
+
+class TempoMap:
+    """Linear global quarter note tempo map with stepped ramps and fermata holds."""
+
+    def __init__(
+        self,
+        score: ScoreIR,
+        unrolled: list[UnrolledMeasure],
+        default_bpm: float | None = None,
+    ) -> None:
+        self.base_bpm = float(default_bpm) if default_bpm is not None else 100.0
+        # Map measure_number -> list of global_start offsets
+        m_starts: dict[int, list[Fraction]] = {}
+        m_lengths: dict[int, Fraction] = {}
+        for um in unrolled:
+            m_starts.setdefault(um.measure.number, []).append(um.global_start)
+            m_lengths[um.measure.number] = um.length_quarters
+
+        total_q = unrolled[-1].global_start + unrolled[-1].length_quarters if unrolled else Fraction(4)
+        self.total_quarters = total_q
+
+        # Collect raw events: (global_q, bpm_or_none, curve, end_q_or_none, target_ratio, text)
+        raw_events: list[tuple[Fraction, float | None, str | None, Fraction | None, float | None, str | None]] = []
+        self.markers: list[tuple[Fraction, str]] = []
+
+        for tm in score.tempo_marks:
+            starts = m_starts.get(tm.measure, [])
+            if not starts:
+                continue
+            for m_start in starts:
+                g_q = m_start + tm.onset
+                bpm_q: float | None = None
+                if tm.bpm is not None:
+                    bpm_q = float(tm.bpm) * float(tm.beat_unit)
+                elif tm.text and not tm.curve:
+                    low = tm.text.lower()
+                    if "a tempo" in low or "tempo i" in low or "tempo primo" in low:
+                        bpm_q = None  # Handled below as restore
+                    else:
+                        bpm_q = parse_tempo_text(tm.text, self.base_bpm)
+
+                end_q: Fraction | None = None
+                if tm.end_measure is not None:
+                    e_starts = m_starts.get(tm.end_measure, [])
+                    for es in e_starts:
+                        cand = es + (tm.end_onset or Fraction(0))
+                        if cand > g_q:
+                            end_q = cand
+                            break
+                elif tm.curve:
+                    end_q = min(total_q, g_q + m_lengths.get(tm.measure, Fraction(4)))
+
+                raw_events.append((g_q, bpm_q, tm.curve, end_q, tm.target_ratio, tm.text))
+                if tm.text:
+                    self.markers.append((g_q, tm.text))
+
+        raw_events.sort(key=lambda e: e[0])
+
+        # Expand into sorted (global_q, bpm) points
+        points: dict[Fraction, float] = {Fraction(0): self.base_bpm}
+        cur_bpm = self.base_bpm
+        saved_bpm = self.base_bpm
+        if default_bpm is not None:
+            points[Fraction(0)] = float(default_bpm)
+            cur_bpm = float(default_bpm)
+            saved_bpm = cur_bpm
+
+        for g_q, bpm_q, curve, end_q, target_ratio, text in raw_events:
+            low = (text or "").lower()
+            if "a tempo" in low or "tempo i" in low or "tempo primo" in low:
+                cur_bpm = saved_bpm
+                points[g_q] = cur_bpm
+                continue
+
+            if curve and end_q is not None and end_q > g_q:
+                ratio = target_ratio if target_ratio is not None else (0.72 if curve == "rit" else 1.22)
+                start_bpm = cur_bpm
+                target_bpm = max(24.0, min(300.0, start_bpm * ratio))
+                step = Fraction(1, 4)
+                pos = g_q
+                while pos <= end_q:
+                    frac = float(pos - g_q) / float(end_q - g_q)
+                    points[pos] = start_bpm + (target_bpm - start_bpm) * frac
+                    pos += step
+                points[end_q] = target_bpm
+                cur_bpm = target_bpm
+            elif bpm_q is not None:
+                if default_bpm is None or g_q > 0:
+                    cur_bpm = max(24.0, min(300.0, bpm_q))
+                    saved_bpm = cur_bpm
+                    points[g_q] = cur_bpm
+
+        self.events: list[tuple[Fraction, float]] = sorted(points.items(), key=lambda pair: pair[0])
+        self.markers.sort(key=lambda pair: pair[0])
+
+    def bpm_at(self, q: Fraction) -> float:
+        bpm = self.events[0][1] if self.events else self.base_bpm
+        for eq, e_bpm in self.events:
+            if eq <= q:
+                bpm = e_bpm
+            else:
+                break
+        return bpm
+
+    def apply_fermata(self, start_q: Fraction, end_q: Fraction, ratio: float = 0.48) -> None:
+        """Slow tempo across a fermata note and restore immediately afterwards."""
+        if end_q <= start_q:
+            return
+        pre_bpm = self.bpm_at(start_q)
+        post_bpm = self.bpm_at(end_q)
+        fermata_bpm = max(20.0, pre_bpm * ratio)
+
+        # Merge into events dict preserving other events
+        ev_map = {q: bpm for q, bpm in self.events}
+        ev_map[start_q] = fermata_bpm
+        ev_map[end_q] = post_bpm
+        self.events = sorted(ev_map.items(), key=lambda pair: pair[0])
+
+    def quarters_to_seconds(self, q: Fraction) -> float:
+        """Integrate the stepped tempo map from 0 to q quarters in seconds."""
+        if q <= 0:
+            return 0.0
+        total_sec = 0.0
+        for i, (eq, bpm) in enumerate(self.events):
+            if eq >= q:
+                break
+            next_q = self.events[i + 1][0] if i + 1 < len(self.events) else q
+            seg_end = min(q, next_q)
+            if seg_end > eq:
+                total_sec += float(seg_end - eq) * (60.0 / bpm)
+        return total_sec

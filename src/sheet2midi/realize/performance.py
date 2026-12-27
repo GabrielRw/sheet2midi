@@ -1,0 +1,372 @@
+"""Main expressive performance compiler from ScoreIR to RealizedPerformance."""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass, field
+from fractions import Fraction
+
+from ..profiles import InstrumentProfile, resolve_profile
+from ..schema import Part, ScoreIR
+from .dynamics import DynamicCurvePlanner, level_to_cc, level_to_velocity
+from .ornaments import expand_arpeggio, expand_graces, expand_mordent, expand_trill, expand_turn
+from .tempo import TempoMap
+from .timeline import UnrolledMeasure, build_play_notes, unroll_part_measures
+
+
+@dataclass
+class RealizedNote:
+    tick_on: int
+    tick_off: int
+    channel: int
+    pitch: int
+    velocity: int
+
+
+@dataclass
+class RealizedCC:
+    tick: int
+    channel: int
+    controller: int
+    value: int
+
+
+@dataclass
+class RealizedTrack:
+    name: str
+    channel: int
+    program: int
+    profile_name: str
+    notes: list[RealizedNote] = field(default_factory=list)
+    ccs: list[RealizedCC] = field(default_factory=list)
+
+
+@dataclass
+class RealizedPerformance:
+    title: str
+    ppq: int
+    total_ticks: int
+    duration_seconds: float
+    tempo_events: list[tuple[int, float]]
+    time_sigs: list[tuple[int, int, int]]
+    key_sigs: list[tuple[int, int, int]]
+    markers: list[tuple[int, str]]
+    tracks: list[RealizedTrack] = field(default_factory=list)
+
+
+def _articulation_shape(arts: list[str], default_gate: float) -> tuple[float, int]:
+    """Return (gate_ratio, velocity_delta) for a note's articulations."""
+    gate = default_gate
+    vel_delta = 0
+    for art in arts:
+        a = art.lower()
+        if a == "staccatissimo":
+            gate = min(gate, 0.32)
+            vel_delta += 8
+        elif a == "staccato":
+            gate = min(gate, 0.50)
+            vel_delta += 4
+        elif a == "portato":
+            gate = min(gate, 0.78)
+        elif a == "tenuto":
+            gate = max(gate, 0.99)
+            vel_delta += 3
+        elif a == "accent":
+            vel_delta += 14
+        elif a == "marcato":
+            gate = min(gate, 0.72)
+            vel_delta += 20
+    return gate, vel_delta
+
+
+def _q_to_tick(q: Fraction, ppq: int) -> int:
+    return max(0, int(round(float(q) * ppq)))
+
+
+def _clamp_midi(val: int) -> int:
+    return max(0, min(127, int(val)))
+
+
+def _clamp_vel(val: int) -> int:
+    return max(1, min(127, int(val)))
+
+
+def _collect_meta_events(
+    unrolled: list[UnrolledMeasure],
+    ppq: int,
+) -> tuple[list[tuple[int, int, int]], list[tuple[int, int, int]]]:
+    time_sigs: list[tuple[int, int, int]] = []
+    key_sigs: list[tuple[int, int, int]] = []
+    last_ts: tuple[int, int] | None = None
+    last_ks: tuple[int, int] | None = None
+    for um in unrolled:
+        tick = _q_to_tick(um.global_start, ppq)
+        ts_pair = (um.time_signature.numerator, um.time_signature.denominator)
+        if ts_pair != last_ts:
+            time_sigs.append((tick, ts_pair[0], ts_pair[1]))
+            last_ts = ts_pair
+        mode_byte = 1 if um.key_signature.mode.lower() == "minor" else 0
+        ks_pair = (max(-7, min(7, um.key_signature.fifths)), mode_byte)
+        if ks_pair != last_ks:
+            key_sigs.append((tick, ks_pair[0], ks_pair[1]))
+            last_ks = ks_pair
+    if not time_sigs:
+        time_sigs.append((0, 4, 4))
+    if not key_sigs:
+        key_sigs.append((0, 0, 0))
+    return time_sigs, key_sigs
+
+
+def _realize_part(
+    part: Part,
+    profile: InstrumentProfile,
+    unrolled: list[UnrolledMeasure],
+    tempo_map: TempoMap,
+    ppq: int,
+    rng: random.Random,
+    humanize: float,
+) -> RealizedTrack:
+    channel = max(0, min(15, part.midi_channel))
+    program = profile.gm_program if part.midi_program == 0 and profile.gm_program != 0 else part.midi_program
+    transpose = profile.transpose_semitones if part.transpose_semitones == 0 and profile.transpose_semitones != 0 else part.transpose_semitones
+
+    track = RealizedTrack(
+        name=part.name,
+        channel=channel,
+        program=max(0, min(127, program)),
+        profile_name=profile.name,
+    )
+
+    dyn_planner = DynamicCurvePlanner(part, unrolled, default_dynamic="mf")
+    play_notes, slur_spans = build_play_notes(part, unrolled)
+
+    # Apply fermatas to global tempo map once (first part drives fermatas cleanly)
+    for pn in play_notes:
+        if "fermata" in pn.ornaments:
+            tempo_map.apply_fermata(pn.onset, pn.onset + pn.duration, ratio=0.48)
+
+    # Initial controller values
+    init_cc_val = level_to_cc(dyn_planner.level_at(Fraction(0)))
+    track.ccs.append(RealizedCC(tick=0, channel=channel, controller=7, value=100))
+    track.ccs.append(RealizedCC(tick=0, channel=channel, controller=10, value=64))
+    for cc_num in profile.cc_dynamics:
+        track.ccs.append(RealizedCC(tick=0, channel=channel, controller=cc_num, value=init_cc_val))
+
+    # Emit sustain pedal events (CC64) when supported
+    if profile.supports_pedal and part.pedals:
+        m_starts: dict[int, list[Fraction]] = {}
+        for um in unrolled:
+            m_starts.setdefault(um.measure.number, []).append(um.global_start)
+        for pe in part.pedals:
+            for ms in m_starts.get(pe.measure, []):
+                tick = _q_to_tick(ms + pe.onset, ppq)
+                if pe.kind == "down":
+                    track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=127))
+                elif pe.kind == "up":
+                    track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=0))
+                elif pe.kind == "change":
+                    track.ccs.append(RealizedCC(tick=max(0, tick - 8), channel=channel, controller=64, value=0))
+                    track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=127))
+
+    # Emit CC68 Legato Footswitch spans for slurs
+    if profile.use_cc68_legato and slur_spans:
+        merged: list[tuple[Fraction, Fraction]] = []
+        for s_q, e_q in sorted(slur_spans, key=lambda x: x[0]):
+            if merged and s_q <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e_q))
+            else:
+                merged.append((s_q, e_q))
+        for s_q, e_q in merged:
+            st = _q_to_tick(s_q, ppq)
+            et = _q_to_tick(e_q, ppq)
+            if et > st:
+                track.ccs.append(RealizedCC(tick=st, channel=channel, controller=68, value=127))
+                track.ccs.append(RealizedCC(tick=et, channel=channel, controller=68, value=0))
+
+    # Track last CC value emitted per controller to suppress redundant duplicates
+    last_cc: dict[int, int] = {cc_num: init_cc_val for cc_num in profile.cc_dynamics}
+    last_keyswitch: int | None = None
+
+    # Group simultaneous arpeggiated notes
+    skip_ids: set[str] = set()
+    arp_groups: dict[tuple[str, int, Fraction], list] = {}
+    for pn in play_notes:
+        if "arpeggio" in pn.ornaments:
+            arp_groups.setdefault((pn.voice, pn.staff, pn.onset), []).append(pn)
+
+    for pn in play_notes:
+        if pn.id in skip_ids:
+            continue
+
+        onset_q = pn.onset
+        dur_q = pn.duration
+        dyn_lvl = dyn_planner.level_at(onset_q)
+        base_vel = level_to_velocity(dyn_lvl)
+        gate, vel_delta = _articulation_shape(pn.articulations, profile.default_gate)
+
+        # Optional keyswitch before note onset
+        if profile.keyswitches:
+            ks_art = next((a for a in pn.articulations if a in profile.keyswitches), None)
+            if ks_art is None and pn.slurred_from_prev and "legato" in profile.keyswitches:
+                ks_art = "legato"
+            elif ks_art is None and "sustain" in profile.keyswitches:
+                ks_art = "sustain"
+            if ks_art is not None:
+                ks_pitch = profile.keyswitches[ks_art]
+                if ks_pitch != last_keyswitch:
+                    ks_tick = max(0, _q_to_tick(onset_q, ppq) - 10)
+                    track.notes.append(RealizedNote(tick_on=ks_tick, tick_off=ks_tick + 20, channel=channel, pitch=ks_pitch, velocity=100))
+                    last_keyswitch = ks_pitch
+
+        # Expand grace notes
+        grace_evs, main_onset_q, main_dur_q = expand_graces(onset_q, dur_q, pn.graces)
+        for g_midi, g_on, g_dur, g_scale in grace_evs:
+            t_on = _q_to_tick(g_on, ppq)
+            t_off = max(t_on + 12, _q_to_tick(g_on + g_dur, ppq))
+            vel = _clamp_vel(round(base_vel * g_scale))
+            track.notes.append(
+                RealizedNote(tick_on=t_on, tick_off=t_off, channel=channel, pitch=_clamp_midi(g_midi + transpose), velocity=vel)
+            )
+
+        # Apply breath gap shortening
+        if pn.breath_after:
+            gap = min(main_dur_q / Fraction(2), profile.breath_gap_quarters)
+            main_dur_q = max(Fraction(1, 32), main_dur_q - gap)
+
+        # Handle chord arpeggio ornament
+        arp_key = (pn.voice, pn.staff, pn.onset)
+        if arp_key in arp_groups and len(arp_groups[arp_key]) > 1:
+            group = arp_groups[arp_key]
+            for other in group:
+                skip_ids.add(other.id)
+            staggered = expand_arpeggio([g.pitch for g in group], main_onset_q, main_dur_q)
+            for s_midi, s_on, s_dur in staggered:
+                t_on = _q_to_tick(s_on, ppq)
+                t_off = max(t_on + 15, _q_to_tick(s_on + s_dur * Fraction(round(gate * 100), 100), ppq))
+                track.notes.append(
+                    RealizedNote(
+                        tick_on=t_on,
+                        tick_off=t_off,
+                        channel=channel,
+                        pitch=_clamp_midi(s_midi + transpose),
+                        velocity=_clamp_vel(base_vel + vel_delta),
+                    )
+                )
+            continue
+
+        # Expand single note ornaments (trill, turn, mordent)
+        bpm_now = tempo_map.bpm_at(main_onset_q)
+        orn_events: list[tuple[int, Fraction, Fraction]]
+        if "trill" in pn.ornaments:
+            orn_events = expand_trill(pn.pitch.midi, main_onset_q, main_dur_q, pn.key_fifths, bpm_now)
+        elif "turn" in pn.ornaments:
+            orn_events = expand_turn(pn.pitch.midi, main_onset_q, main_dur_q, pn.key_fifths, inverted=False)
+        elif "inverted_turn" in pn.ornaments:
+            orn_events = expand_turn(pn.pitch.midi, main_onset_q, main_dur_q, pn.key_fifths, inverted=True)
+        elif "mordent" in pn.ornaments:
+            orn_events = expand_mordent(pn.pitch.midi, main_onset_q, main_dur_q, pn.key_fifths, inverted=False)
+        elif "inverted_mordent" in pn.ornaments:
+            orn_events = expand_mordent(pn.pitch.midi, main_onset_q, main_dur_q, pn.key_fifths, inverted=True)
+        else:
+            orn_events = [(pn.pitch.midi, main_onset_q, main_dur_q)]
+
+        is_ornamented = len(orn_events) > 1
+        for o_idx, (o_midi, o_on, o_dur) in enumerate(orn_events):
+            t_on = _q_to_tick(o_on, ppq)
+            raw_len = max(1, _q_to_tick(o_dur, ppq))
+            if is_ornamented and o_idx < len(orn_events) - 1:
+                note_len = raw_len + max(0, profile.legato_overlap_ticks // 2)
+            else:
+                note_len = max(12, round(raw_len * (1.0 if is_ornamented else gate)))
+                if pn.slurred_from_prev and o_idx == len(orn_events) - 1 and not pn.breath_after:
+                    note_len = max(note_len, raw_len + profile.legato_overlap_ticks)
+            t_off = t_on + note_len
+
+            vel = base_vel + vel_delta
+            if is_ornamented and o_idx > 0:
+                vel = round(vel * 0.92)
+
+            if humanize > 0.0:
+                amt = max(0.0, min(1.0, humanize))
+                vel += round(rng.uniform(-6.0, 6.0) * amt)
+                t_shift = round(rng.uniform(-14.0, 14.0) * amt) if not is_ornamented else 0
+                t_on = max(0, t_on + t_shift)
+                t_off = max(t_on + 12, t_off + t_shift)
+
+            track.notes.append(
+                RealizedNote(
+                    tick_on=t_on,
+                    tick_off=t_off,
+                    channel=channel,
+                    pitch=_clamp_midi(o_midi + transpose),
+                    velocity=_clamp_vel(vel),
+                )
+            )
+
+        # Sample continuous CC dynamics across the note
+        cc_samples = dyn_planner.sample_note_cc(main_onset_q, main_onset_q + main_dur_q, sustained=profile.sustained)
+        for sample_q, cc_val in cc_samples:
+            tick = _q_to_tick(sample_q, ppq)
+            for cc_num in profile.cc_dynamics:
+                if abs(cc_val - last_cc.get(cc_num, -10)) >= 2:
+                    track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=cc_num, value=cc_val))
+                    last_cc[cc_num] = cc_val
+
+    return track
+
+
+def realize_score(
+    score: ScoreIR,
+    ppq: int = 960,
+    profile_overrides: dict[str, str] | None = None,
+    humanize: float = 0.0,
+    seed: int = 42,
+    default_bpm: float | None = None,
+) -> RealizedPerformance:
+    """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
+    if not score.parts:
+        return RealizedPerformance(
+            title=score.title,
+            ppq=ppq,
+            total_ticks=0,
+            duration_seconds=0.0,
+            tempo_events=[(0, default_bpm or 100.0)],
+            time_sigs=[(0, 4, 4)],
+            key_sigs=[(0, 0, 0)],
+            markers=[],
+            tracks=[],
+        )
+
+    overrides = profile_overrides or {}
+    rng = random.Random(seed)
+    lead_unrolled = unroll_part_measures(score.parts[0].measures)
+    tempo_map = TempoMap(score, lead_unrolled, default_bpm=default_bpm)
+    time_sigs, key_sigs = _collect_meta_events(lead_unrolled, ppq)
+
+    tracks: list[RealizedTrack] = []
+    max_tick = _q_to_tick(tempo_map.total_quarters, ppq)
+
+    for idx, part in enumerate(score.parts):
+        unrolled = lead_unrolled if idx == 0 else unroll_part_measures(part.measures)
+        prof_name = overrides.get(part.id) or overrides.get("*") or part.instrument
+        profile = resolve_profile(prof_name)
+        track = _realize_part(part, profile, unrolled, tempo_map, ppq, rng, humanize)
+        if track.notes:
+            max_tick = max(max_tick, max(n.tick_off for n in track.notes))
+        tracks.append(track)
+
+    tempo_events = [(_q_to_tick(q, ppq), bpm) for q, bpm in tempo_map.events]
+    markers = [(_q_to_tick(q, ppq), text) for q, text in tempo_map.markers]
+    duration_sec = tempo_map.quarters_to_seconds(Fraction(max_tick, ppq))
+
+    return RealizedPerformance(
+        title=score.title,
+        ppq=ppq,
+        total_ticks=max_tick,
+        duration_seconds=duration_sec,
+        tempo_events=tempo_events,
+        time_sigs=time_sigs,
+        key_sigs=key_sigs,
+        markers=markers,
+        tracks=tracks,
+    )

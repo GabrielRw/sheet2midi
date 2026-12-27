@@ -1,0 +1,213 @@
+"""Pluggable OMR backend adapters and Vision LLM patch applier."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import Any, Union
+
+from ..schema import (
+    DynamicMark,
+    ExpressionMark,
+    GraceNote,
+    HairpinSpan,
+    KeySignature,
+    NoteEvent,
+    Pitch,
+    ScoreIR,
+    SlurSpan,
+    TempoMark,
+    TimeSignature,
+    to_fraction,
+)
+from .musicxml import load_musicxml
+from .pdf_render import render_pdf_pages
+
+
+class OMRBackend(ABC):
+    name: str
+
+    @abstractmethod
+    def is_available(self) -> bool:
+        """Return True if the external OMR engine is installed locally."""
+
+    @abstractmethod
+    def recognize(self, image_paths: list[Path], out_dir: Path) -> Path:
+        """Run OMR on page images and return the generated MusicXML (.xml/.mxl) path."""
+
+
+class HomrBackend(OMRBackend):
+    name = "homr"
+
+    def is_available(self) -> bool:
+        return shutil.which("homr") is not None
+
+    def recognize(self, image_paths: list[Path], out_dir: Path) -> Path:
+        exe = shutil.which("homr")
+        if not exe:
+            raise RuntimeError(
+                "homr is not installed. Install with: uv pip install -e '.[omr]'"
+            )
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for img in image_paths:
+            subprocess.run([exe, str(img)], cwd=str(out_dir), check=True)
+        candidates = sorted(list(out_dir.glob("*.musicxml")) + list(out_dir.glob("*.mxl")) + list(out_dir.glob("*.xml")))
+        if not candidates:
+            raise RuntimeError(f"homr completed without producing MusicXML in {out_dir}")
+        return candidates[0]
+
+
+class AudiverisBackend(OMRBackend):
+    name = "audiveris"
+
+    def is_available(self) -> bool:
+        return shutil.which("audiveris") is not None or Path("/Applications/Audiveris.app/Contents/MacOS/Audiveris").exists()
+
+    def _exe(self) -> str:
+        found = shutil.which("audiveris")
+        if found:
+            return found
+        mac_app = Path("/Applications/Audiveris.app/Contents/MacOS/Audiveris")
+        if mac_app.exists():
+            return str(mac_app)
+        raise RuntimeError(
+            "Audiveris is not installed. Download Audiveris or install homr with: uv pip install -e '.[omr]'"
+        )
+
+    def recognize(self, image_paths: list[Path], out_dir: Path) -> Path:
+        exe = self._exe()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [exe, "-batch", "-export", "-output", str(out_dir), "--"] + [str(p) for p in image_paths]
+        subprocess.run(cmd, check=True)
+        candidates = sorted(list(out_dir.glob("*.mxl")) + list(out_dir.glob("*.musicxml")) + list(out_dir.glob("*.xml")))
+        if not candidates:
+            raise RuntimeError(f"Audiveris completed without producing MusicXML in {out_dir}")
+        return candidates[0]
+
+
+def detect_available_backends() -> list[str]:
+    """Return names of OMR backends currently available on this machine."""
+    backends: list[OMRBackend] = [HomrBackend(), AudiverisBackend()]
+    return [b.name for b in backends if b.is_available()]
+
+
+def run_omr(
+    input_path: Union[str, Path],
+    out_dir: Union[str, Path],
+    backend: str = "auto",
+    dpi: int = 300,
+) -> ScoreIR:
+    """Run OMR on a PDF or image and parse the resulting MusicXML into ScoreIR."""
+    src = Path(input_path)
+    work = Path(out_dir)
+    work.mkdir(parents=True, exist_ok=True)
+
+    if src.suffix.lower() == ".pdf":
+        images = render_pdf_pages(src, work / "pages", dpi=dpi)
+    else:
+        images = [src]
+
+    registry: dict[str, OMRBackend] = {
+        "homr": HomrBackend(),
+        "audiveris": AudiverisBackend(),
+    }
+    chosen: OMRBackend | None = None
+    if backend == "auto":
+        for name in ("homr", "audiveris"):
+            if registry[name].is_available():
+                chosen = registry[name]
+                break
+        if chosen is None:
+            raise RuntimeError(
+                "No OMR backend found. Install homr (uv pip install -e '.[omr]') "
+                "or Audiveris, or pass an existing MusicXML/MXL file."
+            )
+    else:
+        if backend not in registry:
+            raise ValueError(f"Unknown OMR backend: {backend!r}. Expected auto, homr, or audiveris.")
+        chosen = registry[backend]
+        if not chosen.is_available():
+            raise RuntimeError(f"Requested OMR backend {backend!r} is not installed.")
+
+    xml_path = chosen.recognize(images, work / "xml")
+    score = load_musicxml(xml_path)
+    score.source = {"format": "omr", "backend": chosen.name, "input": str(src), "musicxml": str(xml_path)}
+    return score
+
+
+def apply_vision_patch(score: ScoreIR, patch: dict[str, Any]) -> ScoreIR:
+    """Apply structured JSON corrections from a Vision LLM or human auditor to a ScoreIR."""
+    parts_by_id = {p.id: p for p in score.parts}
+
+    if "title" in patch:
+        score.title = str(patch["title"])
+    if "composer" in patch:
+        score.composer = str(patch["composer"])
+    for tm in patch.get("tempo_marks", []) or []:
+        score.tempo_marks.append(TempoMark.from_dict(tm))
+
+    for p_patch in patch.get("parts", []) or []:
+        pid = str(p_patch.get("id", score.parts[0].id if score.parts else "P1"))
+        if pid not in parts_by_id:
+            continue
+        part = parts_by_id[pid]
+        measures_by_num = {m.number: m for m in part.measures}
+        events_by_id = {ev.id: ev for m in part.measures for ev in m.events}
+
+        for m_patch in p_patch.get("measures", []) or []:
+            m_num = int(m_patch["number"])
+            if m_num not in measures_by_num:
+                continue
+            measure = measures_by_num[m_num]
+            if "events" in m_patch:
+                measure.events = [NoteEvent.from_dict(e) for e in m_patch["events"]]
+                for ev in measure.events:
+                    events_by_id[ev.id] = ev
+            if "time_signature" in m_patch:
+                ts = m_patch["time_signature"]
+                measure.time_signature = TimeSignature.from_dict(ts) if ts else None
+            if "key_signature" in m_patch:
+                ks = m_patch["key_signature"]
+                measure.key_signature = KeySignature.from_dict(ks) if ks else None
+            for flag in ("repeat_start", "repeat_end", "implicit_pickup", "new_system"):
+                if flag in m_patch:
+                    setattr(measure, flag, bool(m_patch[flag]))
+            if "repeat_times" in m_patch:
+                measure.repeat_times = int(m_patch["repeat_times"])
+            if "volta" in m_patch:
+                measure.volta = [int(v) for v in m_patch["volta"]] if m_patch["volta"] is not None else None
+            if "navigation" in m_patch:
+                measure.navigation = [str(n) for n in m_patch["navigation"]]
+
+        for ev_patch in p_patch.get("event_updates", []) or []:
+            ev_id = str(ev_patch["id"])
+            if ev_id not in events_by_id:
+                continue
+            ev = events_by_id[ev_id]
+            if "pitches" in ev_patch:
+                ev.pitches = [Pitch.from_dict(p) for p in ev_patch["pitches"]]
+            if "articulations" in ev_patch:
+                ev.articulations = [str(a) for a in ev_patch["articulations"]]
+            if "ornaments" in ev_patch:
+                ev.ornaments = [str(o) for o in ev_patch["ornaments"]]
+            if "graces" in ev_patch:
+                ev.graces = [GraceNote.from_dict(g) for g in ev_patch["graces"]]
+            if "breath_after" in ev_patch:
+                ev.breath_after = bool(ev_patch["breath_after"])
+            if "duration" in ev_patch:
+                ev.duration = to_fraction(ev_patch["duration"])
+            if "onset" in ev_patch:
+                ev.onset = to_fraction(ev_patch["onset"])
+
+        for sl in p_patch.get("slurs", []) or []:
+            part.slurs.append(SlurSpan.from_dict(sl))
+        for dm in p_patch.get("dynamics", []) or []:
+            part.dynamics.append(DynamicMark.from_dict(dm))
+        for hp in p_patch.get("hairpins", []) or []:
+            part.hairpins.append(HairpinSpan.from_dict(hp))
+        for ex in p_patch.get("expressions", []) or []:
+            part.expressions.append(ExpressionMark.from_dict(ex))
+
+    return score

@@ -1,0 +1,302 @@
+"""Deterministic musical invariant validator for ScoreIR."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from fractions import Fraction
+from typing import Any
+
+from ..profiles import resolve_profile
+from ..schema import ScoreIR, TimeSignature
+
+
+@dataclass
+class ValidationIssue:
+    level: str
+    code: str
+    message: str
+    location: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "level": self.level,
+            "code": self.code,
+            "message": self.message,
+            "location": self.location,
+        }
+
+
+@dataclass
+class ValidationReport:
+    issues: list[ValidationIssue] = field(default_factory=list)
+    stats: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def errors(self) -> list[ValidationIssue]:
+        return [i for i in self.issues if i.level == "error"]
+
+    @property
+    def warnings(self) -> list[ValidationIssue]:
+        return [i for i in self.issues if i.level == "warning"]
+
+    @property
+    def ok(self) -> bool:
+        return len(self.errors) == 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "error_count": len(self.errors),
+            "warning_count": len(self.warnings),
+            "stats": self.stats,
+            "issues": [i.to_dict() for i in self.issues],
+        }
+
+
+def _check_tolerance(actual: Fraction, expected: Fraction, tol: Fraction = Fraction(1, 32)) -> bool:
+    return abs(actual - expected) <= tol
+
+
+def validate_score(score: ScoreIR) -> ValidationReport:
+    """Validate musical invariants on a ScoreIR and return a ValidationReport."""
+    issues: list[ValidationIssue] = []
+    total_measures = 0
+    total_events = 0
+    total_pitched = 0
+    measure_fingerprints: dict[tuple[str, ...], int] = {}
+
+    if not score.parts:
+        issues.append(ValidationIssue("error", "EMPTY_SCORE", "Score contains no parts.", "score"))
+        return ValidationReport(issues=issues, stats={"parts": 0, "measures": 0, "events": 0, "pitched_notes": 0})
+
+    for part in score.parts:
+        profile = resolve_profile(part.instrument)
+        if not part.measures:
+            issues.append(ValidationIssue("error", "EMPTY_PART", f"Part {part.id} has no measures.", f"part:{part.id}"))
+            continue
+
+        total_measures += len(part.measures)
+        active_ts = TimeSignature(4, 4)
+        event_order: dict[str, tuple[int, Fraction, int]] = {}
+        measure_lengths: dict[int, Fraction] = {}
+        valid_measure_nums = {m.number for m in part.measures}
+
+        # Track open tie_start pitches per (voice, staff)
+        open_ties: dict[tuple[str, int], set[int]] = {}
+        prev_mono_pitch: dict[tuple[str, int], int] = {}
+        seen_voltas: list[int] = []
+        order_counter = 0
+
+        for m_idx, measure in enumerate(part.measures):
+            loc_m = f"{part.id}:m{measure.number}"
+            if measure.time_signature is not None:
+                active_ts = measure.time_signature
+            expected_q = active_ts.measure_quarters
+            measure_lengths[measure.number] = expected_q
+
+            if measure.repeat_end and measure.repeat_times < 2:
+                issues.append(
+                    ValidationIssue("error", "REPEAT_TIMES", f"Invalid repeat_times={measure.repeat_times} (< 2).", loc_m)
+                )
+            if measure.volta:
+                for v in measure.volta:
+                    if v <= 0:
+                        issues.append(ValidationIssue("error", "VOLTA_INVALID", f"Invalid volta number {v}.", loc_m))
+                    seen_voltas.append(v)
+
+            if not measure.events:
+                issues.append(ValidationIssue("warning", "EMPTY_MEASURE", f"Measure {measure.number} has no events.", loc_m))
+                continue
+
+            # Group events by (voice, staff) to check beat sums
+            voice_spans: dict[tuple[str, int], list[tuple[Fraction, Fraction]]] = {}
+            voice_events: dict[tuple[str, int], list[Any]] = {}
+            fp_parts: list[str] = []
+
+            for ev in measure.events:
+                order_counter += 1
+                total_events += 1
+                loc_e = f"{loc_m}:{ev.id}"
+                event_order[ev.id] = (measure.number, ev.onset, order_counter)
+
+                if ev.duration <= 0:
+                    issues.append(ValidationIssue("error", "DURATION_NONPOSITIVE", f"Event duration {ev.duration} <= 0.", loc_e))
+                elif ev.duration < Fraction(1, 32):
+                    issues.append(ValidationIssue("warning", "DURATION_TINY", f"Very short event duration {ev.duration}.", loc_e))
+
+                if ev.onset < 0:
+                    issues.append(ValidationIssue("error", "ONSET_NEGATIVE", f"Negative onset {ev.onset}.", loc_e))
+
+                vs = (ev.voice, ev.staff)
+                voice_spans.setdefault(vs, []).append((ev.onset, ev.onset + ev.duration))
+                voice_events.setdefault(vs, []).append(ev)
+
+                if not ev.is_rest:
+                    total_pitched += 1
+                    fp_parts.append(",".join(str(p.midi) for p in ev.pitches) + f"@{ev.duration}")
+                    for p in ev.pitches:
+                        if p.midi < profile.min_midi or p.midi > profile.max_midi:
+                            issues.append(
+                                ValidationIssue(
+                                    "warning",
+                                    "RANGE",
+                                    f"Written pitch MIDI {p.midi} ({p.step}{p.octave}) outside {profile.name} range {profile.min_midi}..{profile.max_midi}.",
+                                    loc_e,
+                                )
+                            )
+                        if abs(p.alter) > 1:
+                            issues.append(
+                                ValidationIssue(
+                                    "warning",
+                                    "DOUBLE_ACC",
+                                    f"Double accidental alter={p.alter} on {p.step}{p.octave}.",
+                                    loc_e,
+                                )
+                            )
+
+                    # Melodic leap warning for monophonic single note events
+                    if len(ev.pitches) == 1:
+                        cur_midi = ev.pitches[0].midi
+                        if vs in prev_mono_pitch:
+                            leap = abs(cur_midi - prev_mono_pitch[vs])
+                            if leap > 16:
+                                issues.append(
+                                    ValidationIssue(
+                                        "warning",
+                                        "LARGE_LEAP",
+                                        f"Large melodic leap of {leap} semitones ({prev_mono_pitch[vs]} -> {cur_midi}).",
+                                        loc_e,
+                                    )
+                                )
+                        prev_mono_pitch[vs] = cur_midi
+
+            if fp_parts:
+                fp_key = tuple(fp_parts)
+                measure_fingerprints[fp_key] = measure_fingerprints.get(fp_key, 0) + 1
+
+            # Check per (voice, staff) beat sum
+            is_first = m_idx == 0
+            is_last = m_idx == len(part.measures) - 1
+            for vs, spans in voice_spans.items():
+                actual_q = max(end for _, end in spans)
+                sum_dur = sum((end - start for start, end in spans), Fraction(0))
+                if not _check_tolerance(actual_q, expected_q):
+                    if is_first and (measure.implicit_pickup or actual_q < expected_q):
+                        # Pickup measure allowed
+                        continue
+                    if is_last and actual_q < expected_q:
+                        # Check balanced pickup + final partial bar if applicable
+                        first_m = part.measures[0]
+                        first_end = max((e.onset + e.duration for e in first_m.events), default=expected_q)
+                        if first_end < expected_q and _check_tolerance(first_end + actual_q, expected_q):
+                            continue
+                        issues.append(
+                            ValidationIssue(
+                                "warning",
+                                "PARTIAL_FINAL_BAR",
+                                f"Final measure voice {vs[0]} staff {vs[1]} has {actual_q} quarters (expected {expected_q}).",
+                                loc_m,
+                            )
+                        )
+                        continue
+                    issues.append(
+                        ValidationIssue(
+                            "error",
+                            "BEAT_SUM",
+                            f"Measure voice {vs[0]} staff {vs[1]} spans {actual_q} quarters (sum={sum_dur}, expected {expected_q}).",
+                            loc_m,
+                        )
+                    )
+
+            # Check tie chains inside and across measures per (voice, staff)
+            for vs, ev_list in voice_events.items():
+                ordered = sorted(ev_list, key=lambda e: e.onset)
+                for ev in ordered:
+                    if ev.is_rest:
+                        continue
+                    midis = {p.midi for p in ev.pitches}
+                    pending = open_ties.setdefault(vs, set())
+                    if ev.tie_stop:
+                        unmatched = midis - pending
+                        if not pending or unmatched:
+                            issues.append(
+                                ValidationIssue(
+                                    "warning",
+                                    "TIE_ORPHAN_STOP",
+                                    f"tie_stop without matching preceding tie_start for MIDI {sorted(unmatched or midis)}.",
+                                    f"{loc_m}:{ev.id}",
+                                )
+                            )
+                        pending -= midis
+                    if ev.tie_start:
+                        pending |= midis
+
+        # Dangling tie_start at end of part
+        for vs, pending in open_ties.items():
+            if pending:
+                issues.append(
+                    ValidationIssue(
+                        "warning",
+                        "TIE_DANGLING_START",
+                        f"Unclosed tie_start at end of part for voice {vs[0]} staff {vs[1]} MIDI {sorted(pending)}.",
+                        f"part:{part.id}",
+                    )
+                )
+
+        # Volta sequence sanity check
+        if seen_voltas and 1 not in seen_voltas:
+            issues.append(
+                ValidationIssue("warning", "VOLTA_MISSING_1", f"Volta endings present without 1st ending: {seen_voltas}.", f"part:{part.id}")
+            )
+
+        # Slur anchor integrity
+        for slur in part.slurs:
+            if slur.start_event_id not in event_order:
+                issues.append(
+                    ValidationIssue("error", "SLUR_ANCHOR", f"Slur start event {slur.start_event_id!r} not found.", f"part:{part.id}")
+                )
+            elif slur.end_event_id not in event_order:
+                issues.append(
+                    ValidationIssue("error", "SLUR_ANCHOR", f"Slur end event {slur.end_event_id!r} not found.", f"part:{part.id}")
+                )
+            elif event_order[slur.start_event_id] >= event_order[slur.end_event_id]:
+                issues.append(
+                    ValidationIssue(
+                        "error",
+                        "SLUR_ORDER",
+                        f"Slur start {slur.start_event_id!r} does not precede end {slur.end_event_id!r}.",
+                        f"part:{part.id}",
+                    )
+                )
+
+        # Dynamic anchor bounds
+        for dm in part.dynamics:
+            if dm.measure not in valid_measure_nums:
+                issues.append(
+                    ValidationIssue("error", "DYN_MEASURE", f"Dynamic {dm.mark!r} references missing measure {dm.measure}.", f"part:{part.id}")
+                )
+            elif dm.onset < 0 or dm.onset > measure_lengths.get(dm.measure, Fraction(4)) + Fraction(1, 16):
+                issues.append(
+                    ValidationIssue("warning", "DYN_ONSET", f"Dynamic {dm.mark!r} onset {dm.onset} out of measure bounds.", f"{part.id}:m{dm.measure}")
+                )
+
+        # Hairpin anchor bounds
+        for hp in part.hairpins:
+            if hp.start_measure not in valid_measure_nums or hp.end_measure not in valid_measure_nums:
+                issues.append(
+                    ValidationIssue("error", "HAIRPIN_MEASURE", f"Hairpin {hp.kind} references missing measure {hp.start_measure}..{hp.end_measure}.", f"part:{part.id}")
+                )
+            elif (hp.start_measure, hp.start_onset) > (hp.end_measure, hp.end_onset):
+                issues.append(
+                    ValidationIssue("error", "HAIRPIN_ORDER", f"Hairpin {hp.kind} start precedes end mismatch ({hp.start_measure} > {hp.end_measure}).", f"part:{part.id}")
+                )
+
+    duplicate_measures = sum(count - 1 for count in measure_fingerprints.values() if count > 1)
+    stats = {
+        "parts": len(score.parts),
+        "measures": total_measures,
+        "events": total_events,
+        "pitched_notes": total_pitched,
+        "duplicate_measures": duplicate_measures,
+    }
+    return ValidationReport(issues=issues, stats=stats)

@@ -1,0 +1,89 @@
+# sheet2midi
+
+Convert any sheet music (PDF, scanned images, MusicXML, MXL, or TrompetBox catalogs) into expressive SMF Type 1 rich MIDI using exact rational timing and zero mandatory external dependencies in the core package.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A["Input Score (PDF, PNG, MusicXML, MXL, TrompetBox)"] --> B["Ingest Layer (OMR, Parser, Vision Patch)"]
+    B --> C["Universal ScoreIR (Exact Fractions, Multi Staff, Expressive Layers)"]
+    C --> D["Validator and Audit Renderer (Invariants, MusicXML Round Trip)"]
+    D --> E["Expressive Realizer (Repeats, Tempo, Dynamics, Ornaments, Articulations)"]
+    E --> F["SMF Type 1 MIDI Compiler and Inspector"]
+```
+
+### Core Layers
+
+* **`schema.py`**: Universal `ScoreIR` dataclasses with exact `fractions.Fraction` timing, multi part, multi staff, multi voice, chords, repeats, voltas, Da Capo / Dal Segno navigation, slurs, dynamics, hairpins, tempo curves, ornaments, grace notes, breath marks, and sustain pedal events.
+* **`profiles.py`**: Instrument and sound library profiles (`piano`, `trumpet_bb`, `trumpet_c`, `violin`, `viola`, `cello`, `flute`, `oboe`, `clarinet_bb`, `horn_f`, `trombone`, `guitar`, `choir`, `general`) plus custom JSON profile loading with optional keyswitches.
+* **`ingest/`**:
+  * `musicxml.py`: Full `.xml`, `.musicxml`, and `.mxl` parser covering polyphony, chords, grace notes, slurs, ties, articulations, ornaments, dynamics, hairpins, pedal, metronome, tempo words, and repeats.
+  * `trompetbox.py`: Importers for TrompetBox `assets/clarke/exercises.json`, `assets/charlier-study*.js` / `charlier-studies-*.js`, and Arban DSL strings.
+  * `pdf_render.py`: PDF page rendering (`pypdfium2` or `pdftoppm`) and horizontal ink projection system strip cropping (`Pillow`).
+  * `omr.py`: Pluggable `homr` and `Audiveris` adapters plus `apply_vision_patch()` for applying structured Vision LLM or manual JSON corrections.
+* **`verify/`**:
+  * `validator.py`: Deterministic checker for beat sums per voice and staff, tie chains, slur anchors, dynamic and hairpin bounds, repeat and volta sanity, instrument range, double accidentals, and large melodic leaps.
+  * `audit_render.py`: Clean MusicXML round trip exporter and optional Verovio / MuseScore SVG page renderer.
+* **`realize/`**:
+  * `timeline.py`: Repeat, volta, Da Capo, Dal Segno, Fine, and Coda unrolling plus tie merging with segment tracking.
+  * `dynamics.py`: Continuous dynamic planner mapping `ppp` through `fff`, `fp`, `sfz`, hairpins, and `cresc.`/`dim.` text into Note On velocities and dense `CC11` / `CC1` automation curves.
+  * `tempo.py`: Tempo word parser, `rit.`/`rall.`/`accel.` stepped ramps, `a tempo` restoration, and fermata tempo stretch.
+  * `ornaments.py`: Key aware diatonic trills, acciaccaturas, appoggiaturas, turns, mordents, and arpeggiated chords.
+  * `performance.py`: Combines every expressive layer with articulation shaping, legato overlap, `CC68`, `CC64` pedal, breath gaps, concert pitch transposition, and optional seeded humanization.
+* **`midi/`**:
+  * `smf.py`: Pure stdlib SMF Format 1 binary writer, parser, and inspector guaranteeing clean event ordering and zero unclosed notes.
+  * `preview.py`: Optional FluidSynth WAV preview helper.
+
+## Installation
+
+The core engine runs on Python 3.9 or newer using only the Python standard library.
+
+```bash
+# Editable install with core only (zero external packages)
+pip install -e .
+
+# Or with optional extras for PDF rendering, neural OMR, and SVG verification
+uv pip install -e ".[pdf,omr,render]"
+```
+
+You can also run directly without installing by setting `PYTHONPATH=src`.
+
+## Quickstart
+
+```bash
+# Validate the included expressive trumpet fixture
+PYTHONPATH=src python3 -m sheet2midi validate examples/solo_trumpet_expressive.json
+
+# Convert to rich SMF Type 1 MIDI with strict validation
+PYTHONPATH=src python3 -m sheet2midi convert examples/solo_trumpet_expressive.json -o out.mid --strict
+
+# Inspect tempo events, velocities, CC curves, and note counts
+PYTHONPATH=src python3 -m sheet2midi inspect out.mid
+
+# Convert a polyphonic multi staff piano MusicXML file
+PYTHONPATH=src python3 -m sheet2midi convert examples/piano_polyphonic.musicxml -o piano.mid --strict
+```
+
+## CLI Reference
+
+* `sheet2midi convert <input> -o <output.mid> [--profile NAME] [--bpm FLOAT] [--humanize 0..1] [--ppq 960] [--strict] [--save-ir FILE]`
+* `sheet2midi validate <input> [--json]`
+* `sheet2midi inspect <file.mid> [--json]`
+* `sheet2midi import-trompetbox --kind <clarke|charlier> --input <path> [--id KEY] -o <out.json>`
+* `sheet2midi patch <score.json> --patch <patch.json> -o <out.json>`
+* `sheet2midi render-pdf <input.pdf> -o <out_dir> [--dpi 300] [--crop-systems]`
+* `sheet2midi omr <input> -o <out.json> [--backend auto|homr|audiveris] [--dpi 300]`
+
+## Agent Skills
+
+Two standalone, instrument agnostic skills ship under `skills/`:
+
+* [skills/sheet-to-score-ir/SKILL.md](skills/sheet-to-score-ir/SKILL.md): Render PDF pages, run OMR, inspect scans with Vision, apply JSON patches, validate invariants, and run optional SVG round trip checks.
+* [skills/score-ir-to-rich-midi/SKILL.md](skills/score-ir-to-rich-midi/SKILL.md): Select instrument profiles, export SMF Type 1 rich MIDI, and audit output telemetry with `sheet2midi inspect`.
+
+## Running Tests
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
