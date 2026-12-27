@@ -15,7 +15,7 @@ flowchart LR
 
 ### Core Layers
 
-* **`schema.py`**: Universal `ScoreIR` dataclasses with exact `fractions.Fraction` timing, multi part, multi staff, multi voice, chords, repeats, voltas, Da Capo / Dal Segno navigation, slurs, dynamics, hairpins, tempo curves, ornaments, grace notes, breath marks, and sustain pedal events.
+* **`schema.py`**: Universal `ScoreIR` dataclasses with exact `fractions.Fraction` timing, multi part, multi staff, multi voice, chords with per pitch ties, repeats, voltas, Da Capo / Dal Segno navigation, slurs, dynamics, hairpins, tempo curves, ornaments, grace notes, breath marks, lyrics, and sustain pedal events.
 * **`profiles.py`**: Instrument and sound library profiles (`piano`, `trumpet_bb`, `trumpet_c`, `violin`, `viola`, `cello`, `flute`, `oboe`, `clarinet_bb`, `horn_f`, `trombone`, `guitar`, `choir`, `general`) plus custom JSON profile loading with optional keyswitches.
 * **`ingest/`**:
   * `musicxml.py`: Full `.xml`, `.musicxml`, and `.mxl` parser covering polyphony, chords, grace notes, slurs, ties, articulations, ornaments, dynamics, hairpins, pedal, metronome, tempo words, and repeats.
@@ -26,13 +26,13 @@ flowchart LR
   * `validator.py`: Deterministic checker for beat sums per voice and staff, tie chains, slur anchors, dynamic and hairpin bounds, repeat and volta sanity, instrument range, double accidentals, and large melodic leaps.
   * `audit_render.py`: Clean MusicXML round trip exporter and optional Verovio / MuseScore SVG page renderer.
 * **`realize/`**:
-  * `timeline.py`: Repeat, volta, Da Capo, Dal Segno, Fine, and Coda unrolling plus tie merging with segment tracking.
-  * `dynamics.py`: Continuous dynamic planner mapping `ppp` through `fff`, `fp`, `sfz`, hairpins, and `cresc.`/`dim.` text into Note On velocities and dense `CC11` / `CC1` automation curves.
-  * `tempo.py`: Tempo word parser, `rit.`/`rall.`/`accel.` stepped ramps, `a tempo` restoration, and fermata tempo stretch.
+  * `timeline.py`: Repeat, volta, Da Capo, Dal Segno, Fine, and Coda unrolling plus per pitch tie merging and `slurred_to_next` phrase tracking.
+  * `dynamics.py`: Staff aware continuous dynamic planner mapping `ppp` through `fff`, `fp`, hairpins, and `cresc.`/`dim.` text into velocities and dense `CC11` / `CC1` curves, with non persistent onset spikes for `sf`, `sfz`, `fz`, `rf`, `rfz`, and `sffz`.
+  * `tempo.py`: Tempo word parser, `rit.`/`rall.`/`accel.` stepped ramps, relative `meno mosso` / `più mosso` steps, negation guards (`sans ralentir`, `senza rit`), `a tempo` / `I° Tempo` restoration, and globally merged fermata holds.
   * `ornaments.py`: Key aware diatonic trills, acciaccaturas, appoggiaturas, turns, mordents, and arpeggiated chords.
-  * `performance.py`: Combines every expressive layer with articulation shaping, legato overlap, `CC68`, `CC64` pedal, breath gaps, concert pitch transposition, and optional seeded humanization.
+  * `performance.py`: Combines every expressive layer with articulation shaping, `slurred_to_next` legato overlap, `CC68`, `CC64` pedal, lyrics, breath gaps, concert pitch transposition, automatic channel allocation, and optional seeded humanization.
 * **`midi/`**:
-  * `smf.py`: Pure stdlib SMF Format 1 binary writer, parser, and inspector guaranteeing clean event ordering and zero unclosed notes.
+  * `smf.py`: Pure stdlib SMF Format 1 binary writer, parser, inspector, lyric meta event encoder, and `verify_midi()` structural checker guaranteeing clean event ordering and zero unclosed notes.
   * `preview.py`: Optional FluidSynth WAV preview helper.
 
 ## Installation
@@ -70,6 +70,10 @@ PYTHONPATH=src python3 -m sheet2midi convert examples/piano_polyphonic.musicxml 
 * `sheet2midi convert <input> -o <output.mid> [--profile NAME] [--bpm FLOAT] [--humanize 0..1] [--ppq 960] [--strict] [--save-ir FILE]`
 * `sheet2midi validate <input> [--json]`
 * `sheet2midi inspect <file.mid> [--json]`
+* `sheet2midi doctor [--json]`
+* `sheet2midi profiles [--json]`
+* `sheet2midi export-xml <input> -o <out.musicxml>`
+* `sheet2midi batch <input_dir> -o <output_dir> [--pattern "*.musicxml"] [--profile NAME] [--ppq 960] [--strict] [--report summary.json]`
 * `sheet2midi import-trompetbox --kind <clarke|charlier> --input <path> [--id KEY] -o <out.json>`
 * `sheet2midi patch <score.json> --patch <patch.json> -o <out.json>`
 * `sheet2midi render-pdf <input.pdf> -o <out_dir> [--dpi 300] [--crop-systems]`

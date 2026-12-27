@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import platform
+import shutil
 import sys
 from pathlib import Path
 from typing import Sequence
 
 from .ingest.musicxml import load_musicxml
-from .ingest.omr import apply_vision_patch, run_omr
+from .ingest.omr import apply_vision_patch, detect_available_backends, run_omr
 from .ingest.pdf_render import crop_system_strips, render_pdf_pages
 from .ingest.trompetbox import import_charlier_js, import_clarke_json
-from .midi.smf import inspect_midi, write_midi
+from .midi.smf import inspect_midi, verify_midi, write_midi
+from .profiles import PROFILES
 from .realize.performance import realize_score
 from .schema import ScoreIR
+from .verify.audit_render import export_musicxml
 from .verify.validator import validate_score
 
 
@@ -53,6 +58,11 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     out_path = Path(args.output)
     write_midi(perf, out_path)
     info = inspect_midi(out_path)
+    midi_issues = verify_midi(info)
+    if midi_issues:
+        for msg in midi_issues:
+            print(f"MIDI verify error: {msg}", file=sys.stderr)
+        return 1
     print(
         f"Wrote {out_path} ({info['size_bytes']} bytes, SMF format {info['format']}, "
         f"{info['track_count']} tracks, {info['total_notes']} notes, "
@@ -93,7 +103,8 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
         )
         print(
             f"Total notes: {info['total_notes']} | Unclosed notes: {info['unclosed_notes']} | "
-            f"Tempo events: {info['tempo_change_count']} | Markers: {len(info['markers'])}"
+            f"Tempo events: {info['tempo_change_count']} | Markers: {len(info['markers'])} | "
+            f"Lyrics: {info.get('lyric_count', 0)}"
         )
         for tr in info["tracks"]:
             if tr["index"] == 0 and tr["note_count"] == 0:
@@ -152,6 +163,138 @@ def _cmd_omr(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    omr_backends = detect_available_backends()
+    has_pypdfium2 = importlib.util.find_spec("pypdfium2") is not None
+    has_pillow = importlib.util.find_spec("PIL") is not None
+    has_verovio_py = importlib.util.find_spec("verovio") is not None
+    tools = {
+        "pdftoppm": shutil.which("pdftoppm") is not None,
+        "homr": "homr" in omr_backends,
+        "audiveris": "audiveris" in omr_backends,
+        "verovio_cli": shutil.which("verovio") is not None,
+        "musescore": (shutil.which("mscore") or shutil.which("musescore")) is not None,
+        "fluidsynth": shutil.which("fluidsynth") is not None,
+    }
+    report = {
+        "python": platform.python_version(),
+        "core_ready": True,
+        "omr_backends": omr_backends,
+        "python_extras": {
+            "pypdfium2": has_pypdfium2,
+            "pillow": has_pillow,
+            "verovio": has_verovio_py,
+        },
+        "cli_tools": tools,
+        "pdf_render_ready": has_pypdfium2 or tools["pdftoppm"],
+        "svg_audit_ready": has_verovio_py or tools["verovio_cli"] or tools["musescore"],
+        "wav_preview_ready": tools["fluidsynth"],
+    }
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"Python: {report['python']} (core ready: yes)")
+        print(f"OMR backends: {', '.join(omr_backends) if omr_backends else 'none'}")
+        print(f"PDF rendering: {'ready' if report['pdf_render_ready'] else 'missing (install pypdfium2 or pdftoppm)'}")
+        print(f"System cropping: {'ready' if has_pillow else 'missing (install Pillow)'}")
+        print(f"SVG audit rendering: {'ready' if report['svg_audit_ready'] else 'missing (install verovio or MuseScore)'}")
+        print(f"WAV preview: {'ready' if report['wav_preview_ready'] else 'missing (install fluidsynth)'}")
+    return 0
+
+
+def _cmd_profiles(args: argparse.Namespace) -> int:
+    rows = [
+        {
+            "name": p.name,
+            "gm_program": p.gm_program,
+            "transpose_semitones": p.transpose_semitones,
+            "min_midi": p.min_midi,
+            "max_midi": p.max_midi,
+            "sustained": p.sustained,
+            "cc_dynamics": list(p.cc_dynamics),
+            "use_cc68_legato": p.use_cc68_legato,
+            "supports_pedal": p.supports_pedal,
+        }
+        for p in PROFILES.values()
+    ]
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        for r in rows:
+            cc_str = ",".join(str(c) for c in r["cc_dynamics"])
+            print(
+                f"{r['name']:12s} prog={r['gm_program']:2d} trans={r['transpose_semitones']:+2d} "
+                f"range={r['min_midi']:2d}..{r['max_midi']:3d} cc=[{cc_str}] "
+                f"legato68={int(r['use_cc68_legato'])} pedal={int(r['supports_pedal'])}"
+            )
+    return 0
+
+
+def _cmd_export_xml(args: argparse.Namespace) -> int:
+    score = _load_any_score(Path(args.input))
+    out_path = export_musicxml(score, args.output)
+    print(f"Exported MusicXML to {out_path}")
+    return 0
+
+
+def _cmd_batch(args: argparse.Namespace) -> int:
+    in_dir = Path(args.input_dir)
+    if not in_dir.is_dir():
+        raise ValueError(f"Input directory does not exist: {in_dir}")
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = sorted(p for p in in_dir.glob(args.pattern) if p.is_file())
+    overrides = {"*": args.profile} if args.profile else None
+
+    results: list[dict] = []
+    failed = 0
+    for src in files:
+        dest = out_dir / f"{src.stem}.mid"
+        entry: dict = {"input": str(src), "output": str(dest), "ok": False}
+        try:
+            score = _load_any_score(src)
+            report = validate_score(score)
+            entry["validation_errors"] = len(report.errors)
+            entry["validation_warnings"] = len(report.warnings)
+            if args.strict and not report.ok:
+                entry["error"] = f"Validation failed with {len(report.errors)} error(s)."
+                failed += 1
+                results.append(entry)
+                continue
+            perf = realize_score(score, ppq=args.ppq, profile_overrides=overrides)
+            write_midi(perf, dest)
+            info = inspect_midi(dest)
+            midi_issues = verify_midi(info)
+            entry["total_notes"] = info["total_notes"]
+            entry["duration_seconds"] = info["duration_seconds"]
+            entry["midi_issues"] = midi_issues
+            if midi_issues:
+                entry["error"] = "; ".join(midi_issues)
+                failed += 1
+            else:
+                entry["ok"] = True
+        except Exception as exc:
+            entry["error"] = str(exc)
+            failed += 1
+        results.append(entry)
+
+    summary = {
+        "input_dir": str(in_dir),
+        "output_dir": str(out_dir),
+        "pattern": args.pattern,
+        "total": len(files),
+        "succeeded": len(files) - failed,
+        "failed": failed,
+        "results": results,
+    }
+    if args.report:
+        rep_path = Path(args.report)
+        rep_path.parent.mkdir(parents=True, exist_ok=True)
+        rep_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"Batch complete: {summary['succeeded']}/{summary['total']} succeeded, {failed} failed.")
+    return 0 if failed == 0 else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sheet2midi",
@@ -208,6 +351,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_omr.add_argument("--backend", default="auto", help="OMR backend (auto, homr, audiveris).")
     p_omr.add_argument("--dpi", type=int, default=300, help="Render DPI for PDF input.")
     p_omr.set_defaults(func=_cmd_omr)
+
+    p_doc = sub.add_parser("doctor", help="Check installed Python extras, OMR engines, and audio tools.")
+    p_doc.add_argument("--json", action="store_true", help="Emit JSON report.")
+    p_doc.set_defaults(func=_cmd_doctor)
+
+    p_prof = sub.add_parser("profiles", help="List built in instrument profiles.")
+    p_prof.add_argument("--json", action="store_true", help="Emit JSON list.")
+    p_prof.set_defaults(func=_cmd_profiles)
+
+    p_xml = sub.add_parser("export-xml", help="Export ScoreIR JSON or MusicXML to clean MusicXML.")
+    p_xml.add_argument("input", help="Input ScoreIR JSON or MusicXML/MXL file.")
+    p_xml.add_argument("-o", "--output", required=True, help="Output .musicxml file path.")
+    p_xml.set_defaults(func=_cmd_export_xml)
+
+    p_batch = sub.add_parser("batch", help="Convert all matching scores in a directory to MIDI.")
+    p_batch.add_argument("input_dir", help="Input directory containing score files.")
+    p_batch.add_argument("-o", "--output-dir", required=True, help="Output directory for .mid files.")
+    p_batch.add_argument("--pattern", default="*.musicxml", help="Glob pattern (default *.musicxml).")
+    p_batch.add_argument("--profile", default=None, help="Override instrument profile for all parts.")
+    p_batch.add_argument("--ppq", type=int, default=960, help="MIDI ticks per quarter note (default 960).")
+    p_batch.add_argument("--strict", action="store_true", help="Fail files with validation errors.")
+    p_batch.add_argument("--report", default=None, help="Optional path to write JSON batch summary.")
+    p_batch.set_defaults(func=_cmd_batch)
 
     return parser
 

@@ -9,7 +9,8 @@ Use this workflow whenever digitizing a PDF, image scan, or digital score into c
 
 ## Steps
 
-1. **Inspect the input source**
+1. **Check available tools and inspect the source**
+   * Run `sheet2midi doctor` once to confirm which PDF renderers, OMR engines, and audit renderers are installed.
    * If you already have `.musicxml`, `.mxl`, or `.xml`, pass it directly to `sheet2midi validate`.
    * If you have a PDF or image scan, render pages to high resolution PNG first:
      `sheet2midi render-pdf input.pdf -o work/pages --dpi 300 --crop-systems`
@@ -34,6 +35,45 @@ Use this workflow whenever digitizing a PDF, image scan, or digital score into c
      * Pedal events (`down`, `up`, `change`) for piano scores
    * Write a structured patch JSON and apply it:
      `sheet2midi patch work/draft.json --patch work/patch.json -o work/score.json`
+   * Patch schema example matching `apply_vision_patch()`:
+
+```json
+{
+  "title": "Sample Study",
+  "composer": "Composer Name",
+  "tempo_marks": [
+    { "measure": 1, "onset": 0, "bpm": 112, "text": "Allegro" }
+  ],
+  "parts": [
+    {
+      "id": "P1",
+      "measures": [
+        { "number": 8, "repeat_end": true, "repeat_times": 2, "volta": [1] }
+      ],
+      "event_updates": [
+        {
+          "id": "P1_m1_n1",
+          "articulations": ["accent"],
+          "ornaments": ["trill"],
+          "breath_after": false
+        }
+      ],
+      "slurs": [
+        { "start_event_id": "P1_m1_n1", "end_event_id": "P1_m1_n4", "voice": "1", "staff": 1 }
+      ],
+      "dynamics": [
+        { "measure": 1, "onset": 0, "mark": "mp", "staff": 1 }
+      ],
+      "hairpins": [
+        { "start_measure": 1, "start_onset": 0, "end_measure": 2, "end_onset": 0, "kind": "cresc", "staff": 1 }
+      ],
+      "expressions": [
+        { "measure": 1, "onset": 0, "text": "dolce", "above": false }
+      ]
+    }
+  ]
+}
+```
 
 4. **Validate musical invariants**
    * Run:
@@ -45,5 +85,7 @@ Use this workflow whenever digitizing a PDF, image scan, or digital score into c
    * Review warnings (`RANGE`, `DOUBLE_ACC`, `TIE_ORPHAN_STOP`, `TIE_DANGLING_START`, `LARGE_LEAP`) against the original scan image.
 
 5. **Optional round trip visual check**
-   * If Verovio or MuseScore is installed, export MusicXML and render SVG pages using `sheet2midi.verify.audit_render.render_audit_svg`.
+   * Export clean MusicXML from any ScoreIR JSON:
+     `sheet2midi export-xml work/score.json -o work/audit.musicxml`
+   * If Verovio or MuseScore is installed, render SVG pages using `sheet2midi.verify.audit_render.render_audit_svg`.
    * Visually compare rendered measures back against the source scan image to catch wrong accidentals or missing bars before exporting MIDI.
