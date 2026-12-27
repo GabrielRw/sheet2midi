@@ -72,7 +72,7 @@ PYTHONPATH=src python3 -m sheet2midi convert examples/piano_polyphonic.musicxml 
 
 ## CLI Reference
 
-* `sheet2midi convert <input> -o <output.mid> [--profile NAME] [--bpm FLOAT] [--humanize 0..1] [--ppq 960] [--strict] [--save-ir FILE] [--curve-model timestral-5m] [--curve-strength 0.5] [--curve-quantile 0.5] [--curve-style 0] [--curve-anchor 0.65] [--curve-device cpu]`
+* `sheet2midi convert <input> -o <output.mid> [--profile NAME] [--bpm FLOAT] [--humanize 0..1] [--ppq 960] [--strict] [--save-ir FILE] [--curve-model timestral-5m] [--curve-strength 0.5] [--curve-quantile 0.5] [--curve-style 0] [--curve-anchor 0.65] [--curve-temperature 0.0] [--curve-rubato 1.0] [--curve-bloom 0.0] [--curve-breath 0.0] [--curve-device cpu]`
 * `sheet2midi prepare-dataset (--manifest FILE | --synthetic-from PATH) -o <out_dir> [--styles 3] [--context-len 48] [--horizon-len 24] [--stride 12] [--val-ratio 0.15] [--json]`
 * `sheet2midi finetune --dataset <dir> -o <ckpt_dir> [--base-model timestral-5m] [--epochs 10] [--batch-size 8] [--lr 3e-4] [--smooth-weight 0.2] [--style-dropout 0.15] [--context-noise 0.03] [--warmup-epochs 1] [--patience 4] [--device auto] [--json]`
 * `sheet2midi eval-curves --checkpoint <ckpt> --dataset <dir> [--baseline timestral-5m] [--device auto] [--json]`

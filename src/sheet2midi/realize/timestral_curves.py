@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import math
+import random
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -161,6 +162,11 @@ class ExpressiveCurvePlan:
     articulation_scales: list[float] = field(default_factory=list)
     phrase_bounds: list[int] = field(default_factory=list)
     window_count: int = 1
+    rubato_scale: float = 1.0
+    max_timing_quarters: float = 0.05
+    use_tempo_rubato: bool = False
+    bloom_strength: float = 0.0
+    phrase_breath_quarters: float = 0.0
     _cumulative_rubato_q: list[float] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -201,10 +207,21 @@ class ExpressiveCurvePlan:
     def articulation_scale_at(self, q: Fraction) -> float:
         return _clamp(self._interp(self.articulation_scales, q), 0.75, 1.15)
 
+    def tempo_rubato_multipliers(self) -> list[tuple[Fraction, float]]:
+        """Convert log_ioi_ratios into (quarter, bpm_multiplier) points for TempoMap."""
+        out: list[tuple[Fraction, float]] = []
+        for i, lr in enumerate(self.log_ioi_ratios):
+            mult = max(0.86, min(1.14, math.exp(-lr * self.rubato_scale)))
+            out.append((self.step_quarters * i, mult))
+        return out
+
     def timing_tick_delta_at(self, q: Fraction, ppq: int) -> int:
         micro_q = self._interp(self.rubato_offsets, q)
-        drift_q = self._interp(self._cumulative_rubato_q, q)
-        max_ticks = min(48, max(1, ppq // 20))
+        drift_q = 0.0 if self.use_tempo_rubato else self._interp(self._cumulative_rubato_q, q)
+        if self.max_timing_quarters <= 0.05:
+            max_ticks = min(48, max(1, ppq // 20))
+        else:
+            max_ticks = min(int(round(self.max_timing_quarters * ppq)), max(48, ppq // 6))
         return max(-max_ticks, min(max_ticks, int(round((micro_q + drift_q) * ppq))))
 
 
@@ -605,6 +622,28 @@ def _as_float32_array(nested: list[list[list[float]]]) -> Any:
         return nested
 
 
+def _normalize_5ch(raw_ch: list[list[float]], pred_len: int) -> list[list[float]]:
+    """Normalize 3 channel legacy mocks (vel, cc, micro) or full 5 channel outputs."""
+    if len(raw_ch) == 3:
+        zeros = [0.0] * pred_len
+        vel = (raw_ch[0] + zeros)[:pred_len]
+        cc = (raw_ch[1] + zeros)[:pred_len]
+        micro = (raw_ch[2] + zeros)[:pred_len]
+        return [list(zeros), micro, vel, list(zeros), cc]
+
+    out: list[list[float]] = []
+    for ch_idx in range(5):
+        if ch_idx < len(raw_ch):
+            seq = list(raw_ch[ch_idx][:pred_len])
+        else:
+            seq = [0.0] * pred_len
+        if len(seq) < pred_len:
+            pad = seq[-1] if seq else 0.0
+            seq.extend([pad] * (pred_len - len(seq)))
+        out.append(seq)
+    return out
+
+
 def _forecast_window(
     model: Any,
     sig: inspect.Signature,
@@ -613,7 +652,9 @@ def _forecast_window(
     cov_cat_full: list[list[float]],
     pred_len: int,
     quantile: float,
-) -> list[list[float]]:
+    *,
+    return_bounds: bool = False,
+) -> Any:
     if "known_covariates" in sig.parameters:
         context_payload = _as_float32_array([ctx_5ch])
         known_covs = _as_float32_array([cov_cont_full])
@@ -640,26 +681,12 @@ def _forecast_window(
         context_payload = _as_float32_array([context_channels])
         fc_obj = model.forecast(context_payload, prediction_length=pred_len)
 
-    raw_ch = _extract_forecast_array(fc_obj, quantile)
-    # Normalize 3 channel legacy mocks (vel, cc, micro) or full 5 channel outputs
-    if len(raw_ch) == 3:
-        zeros = [0.0] * pred_len
-        vel = (raw_ch[0] + zeros)[:pred_len]
-        cc = (raw_ch[1] + zeros)[:pred_len]
-        micro = (raw_ch[2] + zeros)[:pred_len]
-        return [list(zeros), micro, vel, list(zeros), cc]
-
-    out: list[list[float]] = []
-    for ch_idx in range(5):
-        if ch_idx < len(raw_ch):
-            seq = list(raw_ch[ch_idx][:pred_len])
-        else:
-            seq = [0.0] * pred_len
-        if len(seq) < pred_len:
-            pad = seq[-1] if seq else 0.0
-            seq.extend([pad] * (pred_len - len(seq)))
-        out.append(seq)
-    return out
+    mid = _normalize_5ch(_extract_forecast_array(fc_obj, quantile), pred_len)
+    if not return_bounds:
+        return mid
+    low = _normalize_5ch(_extract_forecast_array(fc_obj, 0.1), pred_len)
+    high = _normalize_5ch(_extract_forecast_array(fc_obj, 0.9), pred_len)
+    return mid, low, high
 
 
 def generate_timestral_curves(
@@ -682,12 +709,30 @@ def generate_timestral_curves(
     window_stride: int = 12,
     context_anchor: float = 0.65,
     use_phrase_recenter: bool = True,
+    temperature: float = 0.0,
+    rubato_scale: float = 1.0,
+    bloom_strength: float = 0.0,
+    phrase_breath_quarters: float = 0.0,
+    seed: int = 42,
 ) -> ExpressiveCurvePlan:
     """Generate bounded 5 channel expressive curves using rolling phrase windows."""
     model_id = resolve_timestral_model_id(model_name)
     clamped_strength = _clamp(float(strength), 0.0, 1.0)
     clamped_q = _clamp(float(quantile), 0.01, 0.99)
     anchor = _clamp(float(context_anchor), 0.0, 1.0)
+    temp = _clamp(float(temperature), 0.0, 1.0)
+    rub_scale = _clamp(float(rubato_scale), 0.5, 2.5)
+    bloom = _clamp(float(bloom_strength), 0.0, 1.0)
+    breath_q = _clamp(float(phrase_breath_quarters), 0.0, 0.35)
+    rng = random.Random(seed)
+    ar_rho = (0.72, 0.35, 0.68, 0.40, 0.75)
+    ar_state = [0.0] * 5
+    max_timing_q = (
+        0.05
+        if (temp == 0.0 and rub_scale <= 1.0)
+        else _clamp(0.05 + 0.05 * temp + 0.03 * max(0.0, rub_scale - 1.0), 0.05, 0.13)
+    )
+    extra_timing_gain = 0.0 if (temp == 0.0 and rub_scale <= 1.0) else (0.65 + 0.55 * temp + 0.25 * max(0.0, rub_scale - 1.0))
     cov_cont, cov_cat = extract_rich_covariates(
         play_notes,
         slur_spans,
@@ -734,13 +779,36 @@ def generate_timestral_curves(
         cont_slice = [c[cur_ctx_start:pos + pred_len] for c in cov_cont]
         cat_slice = [c[cur_ctx_start:pos + pred_len] for c in cov_cat]
 
-        win_pred = _forecast_window(model, sig, ctx_slice, cont_slice, cat_slice, pred_len, clamped_q)
+        if temp > 0.0:
+            mid_pred, low_pred, high_pred = _forecast_window(
+                model, sig, ctx_slice, cont_slice, cat_slice, pred_len, clamped_q, return_bounds=True
+            )
+            win_pred: list[list[float]] = []
+            for ch_idx in range(5):
+                rho = ar_rho[ch_idx]
+                sigma = math.sqrt(max(0.0, 1.0 - rho * rho))
+                seq: list[float] = []
+                for p_i in range(pred_len):
+                    ar_state[ch_idx] = rho * ar_state[ch_idx] + sigma * rng.gauss(0.0, 1.0)
+                    u = _clamp(ar_state[ch_idx] * temp * 0.60, -1.0, 1.0)
+                    m_v = mid_pred[ch_idx][p_i]
+                    lo_v = min(m_v, low_pred[ch_idx][p_i])
+                    hi_v = max(m_v, high_pred[ch_idx][p_i])
+                    if u >= 0.0:
+                        seq.append(m_v + u * (hi_v - m_v))
+                    else:
+                        seq.append(m_v + u * (m_v - lo_v))
+                win_pred.append(seq)
+        else:
+            win_pred = _forecast_window(model, sig, ctx_slice, cont_slice, cat_slice, pred_len, clamped_q)
         win_count += 1
 
         # Keep timing channels gently centered around local phrase prior without erasing style biases
         anchored: list[list[float]] = []
         for ch_idx in range(5):
             lo, hi = CHANNEL_BOUNDS[ch_idx]
+            if ch_idx == 1 and max_timing_q > 0.05:
+                lo, hi = -max_timing_q, max_timing_q
             raw_vals = list(win_pred[ch_idx])
             dc_shift = 0.0
             if use_phrase_recenter and ch_idx in (0, 1) and len(raw_vals) >= 4:
@@ -770,8 +838,25 @@ def generate_timestral_curves(
 
     smoothed = [_smooth_series(ch[:total_len]) for ch in running]
 
+    # Add contextual micro delay nuance on leaps and dense passages when humanization is enabled
+    if extra_timing_gain > 0.0:
+        interval_in_cov = cov_cont[1]
+        density_cov = cov_cont[3]
+        metrical_cov = cov_cont[7]
+        enhanced_micro: list[float] = []
+        for i in range(total_len):
+            val = smoothed[1][i]
+            if interval_in_cov[i] >= 4.0 / 12.0:
+                val += 0.015 * min(1.5, interval_in_cov[i] * 2.0) * extra_timing_gain
+            if temp > 0.0 and density_cov[i] > 0.75 and metrical_cov[i] < 0.5:
+                val += rng.gauss(0.0, 0.008 * temp)
+            if metrical_cov[i] >= 0.95:
+                val *= 0.65
+            enhanced_micro.append(_clamp(val, -max_timing_q, max_timing_q))
+        smoothed[1] = enhanced_micro
+
     log_ioi = [_clamp(v * clamped_strength, -0.16, 0.16) for v in smoothed[0]]
-    micro_off = [_clamp(v * clamped_strength, -0.05, 0.05) for v in smoothed[1]]
+    micro_off = [_clamp(v * clamped_strength, -max_timing_q, max_timing_q) for v in smoothed[1]]
     vel_off = [_clamp(v * 14.0 * clamped_strength, -14.0, 14.0) for v in smoothed[2]]
     art_scales = [_clamp(1.0 + v * clamped_strength, 0.75, 1.15) for v in smoothed[3]]
     cc_off = [_clamp(v * 16.0 * clamped_strength, -16.0, 16.0) for v in smoothed[4]]
@@ -796,4 +881,9 @@ def generate_timestral_curves(
         articulation_scales=art_scales,
         phrase_bounds=sorted(set(phrase_bounds)),
         window_count=max(1, win_count),
+        rubato_scale=rub_scale,
+        max_timing_quarters=max_timing_q,
+        use_tempo_rubato=(rub_scale > 1.0),
+        bloom_strength=bloom,
+        phrase_breath_quarters=breath_q,
     )

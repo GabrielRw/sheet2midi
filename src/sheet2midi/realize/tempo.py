@@ -206,6 +206,48 @@ class TempoMap:
         self.events = sorted(ev_map.items(), key=lambda pair: pair[0])
         self._event_qs = [pair[0] for pair in self.events]
 
+    def apply_rubato_curve(self, multipliers: list[tuple[Fraction, float]]) -> None:
+        """Modulate the tempo map smoothly using (quarter, bpm_multiplier) points."""
+        if not multipliers:
+            return
+        orig_events = list(self.events)
+        orig_qs = list(self._event_qs)
+        ordered_mults = sorted(multipliers, key=lambda pair: pair[0])
+        mult_qs = [pair[0] for pair in ordered_mults]
+
+        def _orig_bpm_at(q: Fraction) -> float:
+            if not orig_qs:
+                return self.base_bpm
+            idx = bisect.bisect_right(orig_qs, q) - 1
+            return orig_events[max(0, idx)][1]
+
+        def _mult_at(q: Fraction) -> float:
+            idx = bisect.bisect_right(mult_qs, q) - 1
+            raw_m = ordered_mults[max(0, idx)][1]
+            return max(0.86, min(1.14, float(raw_m)))
+
+        ev_map: dict[Fraction, float] = {}
+        for eq, ebpm in orig_events:
+            # Keep fermata holds anchored rather than compounding further slowdowns
+            if ebpm < 0.6 * self.base_bpm:
+                ev_map[eq] = ebpm
+            else:
+                ev_map[eq] = max(24.0, min(300.0, ebpm * _mult_at(eq)))
+
+        last_emitted: float | None = None
+        for q, mult in ordered_mults:
+            clamped_m = max(0.86, min(1.14, float(mult)))
+            base = _orig_bpm_at(q)
+            if base < 0.6 * self.base_bpm:
+                continue
+            scaled = max(24.0, min(300.0, base * clamped_m))
+            if q == 0 or last_emitted is None or abs(scaled - last_emitted) >= 0.6:
+                ev_map[q] = scaled
+                last_emitted = scaled
+
+        self.events = sorted(ev_map.items(), key=lambda pair: pair[0])
+        self._event_qs = [pair[0] for pair in self.events]
+
     def quarters_to_seconds(self, q: Fraction) -> float:
         """Integrate the stepped tempo map from 0 to q quarters in seconds."""
         if q <= 0:

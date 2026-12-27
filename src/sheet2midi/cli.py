@@ -70,6 +70,10 @@ def _cmd_convert(args: argparse.Namespace) -> int:
         curve_device=args.curve_device,
         curve_style_id=args.curve_style,
         curve_anchor=args.curve_anchor,
+        curve_temperature=args.curve_temperature,
+        curve_rubato=args.curve_rubato,
+        curve_bloom=args.curve_bloom,
+        curve_breath=args.curve_breath,
     )
     out_path = Path(args.output)
     write_midi(perf, out_path)
@@ -579,6 +583,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_conv.add_argument("--curve-device", default="cpu", help="Device for Timestral inference (cpu or cuda).")
     p_conv.add_argument("--curve-style", type=int, default=0, help="Performer style ID for fine tuned Timestral models.")
     p_conv.add_argument("--curve-anchor", type=float, default=0.65, help="Context anchor blend against score prior (0.0 to 1.0).")
+    p_conv.add_argument("--curve-temperature", type=float, default=0.0, help="Correlated Timestral quantile sampling randomness from 0.0 to 1.0.")
+    p_conv.add_argument("--curve-rubato", type=float, default=1.0, help="Phrase tempo rubato multiplier from 0.5 to 2.5 (values above 1.0 animate tempo track).")
+    p_conv.add_argument("--curve-bloom", type=float, default=0.0, help="Sustained note CC11 onset bloom strength from 0.0 to 1.0.")
+    p_conv.add_argument("--curve-breath", type=float, default=0.0, help="Automatic phrase end breath trim in quarters (for example 0.14).")
     p_conv.set_defaults(func=_cmd_convert)
 
     p_val = sub.add_parser("validate", help="Validate ScoreIR or MusicXML invariants.")

@@ -415,6 +415,100 @@ class TestTrainingPipeline(unittest.TestCase):
         bar_art = sum(baroque.articulation_scales) / len(baroque.articulation_scales)
         self.assertGreater(rom_art, bar_art + 0.04)
 
+    def test_correlated_quantile_sampling_respects_bounds_and_seeds(self) -> None:
+        class _SpreadForecast:
+            quantile_levels = (0.1, 0.5, 0.9)
+
+            def __init__(self, low, mid, high) -> None:
+                self._map = {0.1: [low], 0.5: [mid], 0.9: [high]}
+
+            @property
+            def median(self):
+                return self._map[0.5]
+
+            def quantile(self, q: float):
+                key = min(self._map.keys(), key=lambda lv: abs(lv - q))
+                return self._map[key]
+
+        class _SpreadForecaster:
+            def forecast(
+                self,
+                context,
+                prediction_length: int,
+                known_covariates=None,
+                categorical_known_covariates=None,
+                symmetric_averaging: bool = False,
+                clip_nonnegative: bool = False,
+            ):
+                mid = [
+                    [0.04 * math.sin(i * 0.5) for i in range(prediction_length)],
+                    [0.01 * math.cos(i * 0.4) for i in range(prediction_length)],
+                    [0.3 * math.sin(i * 0.3) for i in range(prediction_length)],
+                    [0.04 * math.cos(i * 0.25) for i in range(prediction_length)],
+                    [0.35 * math.sin(i * 0.35) for i in range(prediction_length)],
+                ]
+                low = [[v - s for v in ch] for ch, s in zip(mid, (0.04, 0.02, 0.35, 0.08, 0.35))]
+                high = [[v + s for v in ch] for ch, s in zip(mid, (0.04, 0.02, 0.35, 0.08, 0.35))]
+                return _SpreadForecast(low, mid, high)
+
+        score = _make_long_score(16)
+        part = score.parts[0]
+        unr = unroll_part_measures(part.measures)
+        pns, slurs = build_play_notes(part, unr)
+        dyn = DynamicCurvePlanner(part, unr)
+        tmap = TempoMap(score, unr)
+        fc = _SpreadForecaster()
+
+        det_a = generate_timestral_curves(
+            pns, slurs, dyn, tmap.total_quarters, strength=0.8, forecaster=fc, tempo_source=tmap, temperature=0.0, seed=1
+        )
+        det_b = generate_timestral_curves(
+            pns, slurs, dyn, tmap.total_quarters, strength=0.8, forecaster=fc, tempo_source=tmap, temperature=0.0, seed=99
+        )
+        self.assertEqual(det_a.velocity_offsets, det_b.velocity_offsets)
+        self.assertEqual(det_a.rubato_offsets, det_b.rubato_offsets)
+
+        samp_a = generate_timestral_curves(
+            pns, slurs, dyn, tmap.total_quarters, strength=0.8, forecaster=fc, tempo_source=tmap, temperature=0.7, seed=1
+        )
+        samp_b = generate_timestral_curves(
+            pns, slurs, dyn, tmap.total_quarters, strength=0.8, forecaster=fc, tempo_source=tmap, temperature=0.7, seed=99
+        )
+        self.assertNotEqual(samp_a.velocity_offsets, samp_b.velocity_offsets)
+        self.assertNotEqual(samp_a.rubato_offsets, samp_b.rubato_offsets)
+        self.assertTrue(all(math.isfinite(v) and -14.0 <= v <= 14.0 for v in samp_a.velocity_offsets))
+        self.assertTrue(all(math.isfinite(v) and -16.0 <= v <= 16.0 for v in samp_a.cc_offsets))
+        self.assertTrue(all(math.isfinite(v) and -samp_a.max_timing_quarters <= v <= samp_a.max_timing_quarters for v in samp_a.rubato_offsets))
+
+    def test_tempo_rubato_bloom_and_phrase_breaths_produce_valid_midi(self) -> None:
+        score = _make_long_score(16)
+        fake = _FakeRolling5ChForecaster()
+        plain = realize_score(
+            score,
+            ppq=960,
+            curve_model="timestral-5m",
+            curve_strength=0.75,
+            curve_forecaster=fake,
+        )
+        human = realize_score(
+            score,
+            ppq=960,
+            curve_model="timestral-5m",
+            curve_strength=0.75,
+            curve_temperature=0.65,
+            curve_rubato=1.8,
+            curve_bloom=0.75,
+            curve_breath=0.14,
+            curve_forecaster=fake,
+        )
+        self.assertGreater(len(human.tempo_events), 5)
+        plain_cc11 = sum(1 for cc in plain.tracks[0].ccs if cc.controller == 11)
+        human_cc11 = sum(1 for cc in human.tracks[0].ccs if cc.controller == 11)
+        self.assertGreater(human_cc11, plain_cc11)
+        info = parse_midi(write_midi(human))
+        self.assertEqual(verify_midi(info), [])
+        self.assertEqual(info["unclosed_notes"], 0)
+
     def test_finetune_without_optional_deps_errors_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict("sys.modules", {"timestral": None}):

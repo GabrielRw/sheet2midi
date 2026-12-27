@@ -2,6 +2,14 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.4.2 (2026-12-27)
+
+### Added
+
+* Correlated AR(1) quantile sampling (`--curve-temperature`) across Timestral's learned `q10` through `q90` distribution so human timing and dynamic variation follows predicted uncertainty rather than flat noise.
+* Expressive tempo track rubato via `TempoMap.apply_rubato_curve()` (`--curve-rubato`, values above `1.0` animate the SMF conductor track without double counting onset drift) and contextual micro delay on large upward leaps and dense passages.
+* Sustained note `CC11` onset bloom (`--curve-bloom`) shaping gentle swell and taper on long notes and automatic phrase end breath trims (`--curve-breath`).
+
 ## 0.4.1 (2026-12-27)
 
 ### Added

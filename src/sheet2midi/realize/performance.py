@@ -264,6 +264,15 @@ def _realize_part(
         if pn.breath_after:
             gap = min(main_dur_q / Fraction(2), profile.breath_gap_quarters)
             main_dur_q = max(Fraction(1, 32), main_dur_q - gap)
+        elif (
+            curve_plan is not None
+            and curve_plan.phrase_breath_quarters > 0.0
+            and not pn.slurred_to_next
+            and pn.slurred_from_prev
+            and main_dur_q >= Fraction(1, 2)
+        ):
+            auto_gap = min(main_dur_q / Fraction(3), Fraction(curve_plan.phrase_breath_quarters).limit_denominator(64))
+            main_dur_q = max(Fraction(1, 16), main_dur_q - auto_gap)
 
         # Handle chord arpeggio ornament
         arp_key = (pn.voice, pn.staff, pn.onset)
@@ -344,16 +353,42 @@ def _realize_part(
 
         # Sample continuous CC dynamics across the note
         cc_samples = dyn_planner.sample_note_cc(main_onset_q, main_onset_q + main_dur_q, sustained=profile.sustained)
-        if curve_plan is not None and not cc_samples and (profile.sustained or main_dur_q >= Fraction(1, 2)):
-            cc_samples = [(main_onset_q, level_to_cc(dyn_planner.level_at(main_onset_q)))]
-        for sample_q, cc_val in cc_samples:
-            if curve_plan is not None:
-                cc_val = max(1, min(127, cc_val + curve_plan.cc_delta_at(sample_q)))
-            tick = _q_to_tick(sample_q, ppq)
-            for cc_num in profile.cc_dynamics:
-                if abs(cc_val - last_cc.get(cc_num, -10)) >= 2:
-                    track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=cc_num, value=cc_val))
-                    last_cc[cc_num] = cc_val
+        has_fp_at_onset = any(abs(fp_q - main_onset_q) <= Fraction(1, 32) for fp_q in dyn_planner._fp_points)
+        if (
+            curve_plan is not None
+            and curve_plan.bloom_strength > 0.0
+            and profile.sustained
+            and main_dur_q >= Fraction(3, 4)
+            and not has_fp_at_onset
+            and "accent" not in arts_low
+            and "marcato" not in arts_low
+            and "staccato" not in arts_low
+            and "staccatissimo" not in arts_low
+        ):
+            bloom_pts = ((0.0, -7.0), (0.28, 1.0), (0.62, 5.0), (0.92, -5.0))
+            bloom_samples: list[tuple[Fraction, int]] = []
+            for frac, b_delta in bloom_pts:
+                sq = main_onset_q + main_dur_q * Fraction(frac).limit_denominator(64)
+                base_cc = level_to_cc(dyn_planner.level_at(sq))
+                cc_val = max(1, min(127, int(round(base_cc + curve_plan.cc_delta_at(sq) + b_delta * curve_plan.bloom_strength))))
+                bloom_samples.append((sq, cc_val))
+            for sample_q, cc_val in bloom_samples:
+                tick = _q_to_tick(sample_q, ppq)
+                for cc_num in profile.cc_dynamics:
+                    if abs(cc_val - last_cc.get(cc_num, -10)) >= 2:
+                        track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=cc_num, value=cc_val))
+                        last_cc[cc_num] = cc_val
+        else:
+            if curve_plan is not None and not cc_samples and (profile.sustained or main_dur_q >= Fraction(1, 2)):
+                cc_samples = [(main_onset_q, level_to_cc(dyn_planner.level_at(main_onset_q)))]
+            for sample_q, cc_val in cc_samples:
+                if curve_plan is not None:
+                    cc_val = max(1, min(127, cc_val + curve_plan.cc_delta_at(sample_q)))
+                tick = _q_to_tick(sample_q, ppq)
+                for cc_num in profile.cc_dynamics:
+                    if abs(cc_val - last_cc.get(cc_num, -10)) >= 2:
+                        track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=cc_num, value=cc_val))
+                        last_cc[cc_num] = cc_val
 
     return track
 
@@ -371,6 +406,10 @@ def realize_score(
     curve_device: str = "cpu",
     curve_style_id: int = 0,
     curve_anchor: float = 0.65,
+    curve_temperature: float = 0.0,
+    curve_rubato: float = 1.0,
+    curve_bloom: float = 0.0,
+    curve_breath: float = 0.0,
     curve_forecaster: Any = None,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
@@ -458,7 +497,14 @@ def realize_score(
                 style_id=curve_style_id,
                 tempo_source=tempo_map,
                 context_anchor=curve_anchor,
+                temperature=curve_temperature,
+                rubato_scale=curve_rubato,
+                bloom_strength=curve_bloom,
+                phrase_breath_quarters=curve_breath,
+                seed=seed + idx,
             )
+            if idx == 0 and curve_plan.use_tempo_rubato:
+                tempo_map.apply_rubato_curve(curve_plan.tempo_rubato_multipliers())
         track = _realize_part(
             part,
             profile,
