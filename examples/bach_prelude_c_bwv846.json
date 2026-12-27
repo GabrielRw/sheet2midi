@@ -5238,32 +5238,27 @@
         {
           "measure": 1,
           "onset": 0,
-          "mark": "p",
-          "staff": 1
+          "mark": "p"
         },
         {
           "measure": 7,
           "onset": 0,
-          "mark": "mf",
-          "staff": 1
+          "mark": "mf"
         },
         {
           "measure": 14,
           "onset": 0,
-          "mark": "mp",
-          "staff": 1
+          "mark": "mp"
         },
         {
           "measure": 18,
           "onset": 0,
-          "mark": "mf",
-          "staff": 1
+          "mark": "mf"
         },
         {
           "measure": 19,
           "onset": 0,
-          "mark": "p",
-          "staff": 1
+          "mark": "p"
         }
       ],
       "hairpins": [
@@ -5272,24 +5267,21 @@
           "start_onset": 0,
           "end_measure": 7,
           "end_onset": 0,
-          "kind": "crescendo",
-          "staff": 1
+          "kind": "crescendo"
         },
         {
           "start_measure": 11,
           "start_onset": 0,
           "end_measure": 14,
           "end_onset": 0,
-          "kind": "diminuendo",
-          "staff": 1
+          "kind": "diminuendo"
         },
         {
           "start_measure": 17,
           "start_onset": 0,
           "end_measure": 18,
           "end_onset": 0,
-          "kind": "crescendo",
-          "staff": 1
+          "kind": "crescendo"
         }
       ],
       "pedals": [

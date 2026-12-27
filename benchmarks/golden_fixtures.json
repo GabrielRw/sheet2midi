@@ -44,7 +44,7 @@
     },
     {
       "file": "examples/piano_polyphonic.musicxml",
-      "sha256": "1b36a5060d07c43722a6b80e512b4163fb9864d6cde479b9842b8bc90291b771",
+      "sha256": "dba26bc5570f25772a25b619d847b6f4e12893d793d4a179c72cdf3e748c0039",
       "total_notes": 28,
       "unclosed_notes": 0,
       "duration_seconds": 12.2,
@@ -74,7 +74,7 @@
           "cc_counts": {
             "7": 1,
             "10": 1,
-            "11": 18,
+            "11": 58,
             "64": 4
           },
           "lyric_count": 0

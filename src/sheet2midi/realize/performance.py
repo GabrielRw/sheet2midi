@@ -160,10 +160,13 @@ def _realize_part(
 
     staff_count = max(1, part.staves)
     default_planner = DynamicCurvePlanner(part, unrolled, default_dynamic="mf")
-    planners: dict[int, DynamicCurvePlanner] = {
-        s: DynamicCurvePlanner(part, unrolled, default_dynamic="mf", staff=s)
-        for s in range(1, staff_count + 1)
-    }
+    planners: dict[int, DynamicCurvePlanner] = {}
+    for s in range(1, staff_count + 1):
+        has_own = any(dm.staff == s for dm in part.dynamics) or any(hp.staff == s for hp in part.hairpins)
+        if has_own:
+            planners[s] = DynamicCurvePlanner(part, unrolled, default_dynamic="mf", staff=s)
+        else:
+            planners[s] = default_planner
 
     # Initial controller values
     init_cc_val = level_to_cc(planners.get(1, default_planner).level_at(Fraction(0)))
@@ -172,21 +175,36 @@ def _realize_part(
     for cc_num in profile.cc_dynamics:
         track.ccs.append(RealizedCC(tick=0, channel=channel, controller=cc_num, value=init_cc_val))
 
-    # Emit sustain pedal events (CC64) when supported
+    # Emit sustain pedal events (CC64) when supported; use syncopated lag pedaling with Timestral curves
     if profile.supports_pedal and part.pedals:
         m_starts: dict[int, list[Fraction]] = {}
         for um in unrolled:
             m_starts.setdefault(um.measure.number, []).append(um.global_start)
         for pe in part.pedals:
             for ms in m_starts.get(pe.measure, []):
-                tick = _q_to_tick(ms + pe.onset, ppq)
-                if pe.kind == "down":
-                    track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=127))
-                elif pe.kind == "up":
-                    track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=0))
-                elif pe.kind == "change":
-                    track.ccs.append(RealizedCC(tick=max(0, tick - 8), channel=channel, controller=64, value=0))
-                    track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=127))
+                g_q = ms + pe.onset
+                tick = _q_to_tick(g_q, ppq)
+                if curve_plan is not None:
+                    bpm_here = tempo_map.bpm_at(g_q)
+                    ticks_per_sec = (bpm_here / 60.0) * ppq
+                    if pe.kind == "down":
+                        lag = max(8, min(ppq // 12, int(round(0.018 * ticks_per_sec)))) if tick > 0 else 0
+                        track.ccs.append(RealizedCC(tick=tick + lag, channel=channel, controller=64, value=127))
+                    elif pe.kind == "up":
+                        track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=0))
+                    elif pe.kind == "change":
+                        up_tick = tick + max(12, min(ppq // 10, int(round(0.024 * ticks_per_sec))))
+                        down_tick = up_tick + max(24, min(ppq // 6, int(round(0.046 * ticks_per_sec))))
+                        track.ccs.append(RealizedCC(tick=up_tick, channel=channel, controller=64, value=0))
+                        track.ccs.append(RealizedCC(tick=down_tick, channel=channel, controller=64, value=127))
+                else:
+                    if pe.kind == "down":
+                        track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=127))
+                    elif pe.kind == "up":
+                        track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=0))
+                    elif pe.kind == "change":
+                        track.ccs.append(RealizedCC(tick=max(0, tick - 8), channel=channel, controller=64, value=0))
+                        track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=64, value=127))
 
     # Emit CC68 Legato Footswitch spans for slurs
     if profile.use_cc68_legato and slur_spans:

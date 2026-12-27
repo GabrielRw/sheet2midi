@@ -558,6 +558,63 @@ class TestTrainingPipeline(unittest.TestCase):
         human_bar1_onsets = {n.tick_on for n in p_human.tracks[0].notes if 0 <= n.tick_on < 120}
         self.assertGreater(len(human_bar1_onsets), len(base_bar1_onsets))
 
+    def test_grand_staff_dynamic_inheritance_and_syncopated_pedal(self) -> None:
+        from sheet2midi.schema import DynamicMark, PedalEvent
+
+        score = ScoreIR(
+            title="Grand Staff Inheritance",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Piano",
+                    instrument="piano",
+                    staves=2,
+                    measures=[
+                        Measure(
+                            number=1,
+                            time_signature=TimeSignature(4, 4),
+                            events=[
+                                NoteEvent("rh1", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("C5")]),
+                                NoteEvent("lh1", "2", 2, Fraction(0), Fraction(4), [Pitch.from_name("C3")]),
+                            ],
+                        ),
+                        Measure(
+                            number=2,
+                            events=[
+                                NoteEvent("rh2", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("D5")]),
+                                NoteEvent("lh2", "2", 2, Fraction(0), Fraction(4), [Pitch.from_name("G2")]),
+                            ],
+                        ),
+                    ],
+                    dynamics=[DynamicMark(1, Fraction(0), "p", staff=1)],
+                    pedals=[
+                        PedalEvent(1, Fraction(0), "down"),
+                        PedalEvent(2, Fraction(0), "change"),
+                        PedalEvent(2, Fraction(15, 4), "up"),
+                    ],
+                )
+            ],
+        )
+        base = realize_score(score, ppq=960, default_bpm=80.0)
+        lh_base = [n for n in base.tracks[0].notes if n.pitch <= 55]
+        self.assertTrue(all(n.velocity <= 55 for n in lh_base), lh_base)
+
+        fake = _FakeRolling5ChForecaster()
+        curved = realize_score(
+            score,
+            ppq=960,
+            default_bpm=80.0,
+            curve_model="timestral-5m",
+            curve_strength=0.6,
+            curve_forecaster=fake,
+        )
+        bar2_tick = 4 * 960
+        cc64 = [(cc.tick, cc.value) for cc in curved.tracks[0].ccs if cc.controller == 64]
+        up_change = [t for t, v in cc64 if v == 0 and bar2_tick < t < bar2_tick + 960]
+        down_change = [t for t, v in cc64 if v == 127 and bar2_tick < t < bar2_tick + 960]
+        self.assertTrue(up_change and down_change, cc64)
+        self.assertGreater(down_change[0], up_change[0])
+
     def test_finetune_without_optional_deps_errors_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict("sys.modules", {"timestral": None}):

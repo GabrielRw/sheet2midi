@@ -2,6 +2,17 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.4.4 (2026-12-27)
+
+### Added
+
+* Grand staff dynamic inheritance inside `sheet2midi.realize.performance` so staves without explicit per hand markings inherit shared grand staff dynamics and hairpins instead of falling back to constant `mf`, while explicit per staff dynamics remain isolated.
+* Syncopated lag `CC64` sustain pedaling when Timestral curve mode is active, lifting slightly after the new beat (~`24ms`) and repressing (~`70ms`) so harmonies connect smoothly without dry gaps.
+
+### Changed
+
+* Updated `examples/bach_prelude_c_bwv846.json` dynamics and hairpins to canonical shared grand staff markings.
+
 ## 0.4.3 (2026-12-27)
 
 ### Added
