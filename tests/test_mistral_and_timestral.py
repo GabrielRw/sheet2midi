@@ -38,6 +38,8 @@ from sheet2midi.verify.validator import validate_score
 
 
 class _FakeForecast:
+    quantile_levels = (0.1, 0.5, 0.9)
+
     def __init__(self, values_by_q: dict[float, list[list[float]]]) -> None:
         self._values = values_by_q
 
@@ -46,19 +48,23 @@ class _FakeForecast:
         return self._values[0.5]
 
     def quantile(self, q: float) -> list[list[float]]:
-        if q < 0.5:
-            return self._values[0.1]
-        if q > 0.5:
-            return self._values[0.9]
-        return self._values[0.5]
+        if q not in self.quantile_levels:
+            raise ValueError(f"Unsupported quantile level {q}")
+        return self._values[q]
 
 
 class _FakeTimestralForecaster:
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
-    def forecast(self, context, prediction_length: int, known_future=None):
-        self.calls.append({"prediction_length": prediction_length, "has_known_future": known_future is not None})
+    def forecast(self, context, prediction_length: int, known_covariates=None, clip_nonnegative: bool = True):
+        self.calls.append(
+            {
+                "prediction_length": prediction_length,
+                "has_known_covariates": known_covariates is not None,
+                "clip_nonnegative": clip_nonnegative,
+            }
+        )
         med = [[0.4 * math.sin(i * 0.5) for i in range(prediction_length)] for _ in range(3)]
         low = [[-0.6 for _ in range(prediction_length)] for _ in range(3)]
         high = [[0.9 for _ in range(prediction_length)] for _ in range(3)]
@@ -251,7 +257,8 @@ class TestMistralAndTimestral(unittest.TestCase):
             play_notes, slur_spans, planner, Fraction(8), quantile=0.9, strength=1.0, forecaster=fake
         )
         self.assertEqual(resolve_timestral_model_id("timestral-5m"), "mistralai/Timestral-5M")
-        self.assertTrue(fake.calls[0]["has_known_future"])
+        self.assertTrue(fake.calls[0]["has_known_covariates"])
+        self.assertFalse(fake.calls[0]["clip_nonnegative"])
         self.assertGreater(high_plan.velocity_offsets[-1], low_plan.velocity_offsets[-1])
         self.assertTrue(all(-12.0 <= v <= 12.0 for v in high_plan.velocity_offsets))
         self.assertTrue(all(-14.0 <= v <= 14.0 for v in high_plan.cc_offsets))

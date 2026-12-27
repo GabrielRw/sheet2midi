@@ -189,7 +189,11 @@ def _extract_forecast_array(forecast_obj: Any, quantile: float) -> list[list[flo
     if hasattr(forecast_obj, "median") and abs(quantile - 0.5) < 1e-6:
         raw = forecast_obj.median
     elif hasattr(forecast_obj, "quantile") and callable(forecast_obj.quantile):
-        raw = forecast_obj.quantile(quantile)
+        levels = getattr(forecast_obj, "quantile_levels", None)
+        target_q = quantile
+        if levels:
+            target_q = min(levels, key=lambda lv: abs(float(lv) - quantile))
+        raw = forecast_obj.quantile(target_q)
     elif hasattr(forecast_obj, "quantiles"):
         q_arr = _to_nested_floats(forecast_obj.quantiles)
         if isinstance(q_arr, list) and q_arr:
@@ -260,15 +264,27 @@ def generate_timestral_curves(
     seed = build_expressive_seed(covariates, ctx_len)
     model = forecaster if forecaster is not None else load_timestral_forecaster(model_id, device=device)
 
-    # Multivariate context: (1, 3 targets + 5 covariates, ctx_len)
-    context_channels = [ch[:ctx_len] for ch in seed] + [cov[:ctx_len] for cov in covariates]
-    context_payload = _as_float32_array([context_channels])
-
+    full_horizon = ctx_len + pred_len
     sig = inspect.signature(model.forecast)
-    if "known_future" in sig.parameters:
-        future_covs = _as_float32_array([[cov[ctx_len:ctx_len + pred_len] for cov in covariates]])
+    if "known_covariates" in sig.parameters:
+        # Official timestral>=1.0 API: context is (B, V=3, T), known_covariates is (B, C=5, T + H)
+        context_payload = _as_float32_array([[ch[:ctx_len] for ch in seed]])
+        known_covs = _as_float32_array([[cov[:full_horizon] for cov in covariates]])
+        kwargs: dict[str, Any] = {
+            "prediction_length": pred_len,
+            "known_covariates": known_covs,
+        }
+        if "clip_nonnegative" in sig.parameters:
+            kwargs["clip_nonnegative"] = False
+        forecast_obj = model.forecast(context_payload, **kwargs)
+    elif "known_future" in sig.parameters:
+        context_channels = [ch[:ctx_len] for ch in seed] + [cov[:ctx_len] for cov in covariates]
+        context_payload = _as_float32_array([context_channels])
+        future_covs = _as_float32_array([[cov[ctx_len:full_horizon] for cov in covariates]])
         forecast_obj = model.forecast(context_payload, prediction_length=pred_len, known_future=future_covs)
     else:
+        context_channels = [ch[:ctx_len] for ch in seed] + [cov[:ctx_len] for cov in covariates]
+        context_payload = _as_float32_array([context_channels])
         forecast_obj = model.forecast(context_payload, prediction_length=pred_len)
 
     forecast_channels = _extract_forecast_array(forecast_obj, clamped_q)
