@@ -1,4 +1,4 @@
-"""Reproducible benchmark comparing baseline realization against live Timestral curves."""
+"""Reproducible benchmark comparing baseline realization against rolling window Timestral curves."""
 
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ from sheet2midi.ingest.musicxml import load_musicxml
 from sheet2midi.midi.smf import parse_midi, verify_midi, write_midi
 from sheet2midi.realize.dynamics import DynamicCurvePlanner
 from sheet2midi.realize.performance import realize_score
+from sheet2midi.realize.tempo import TempoMap
 from sheet2midi.realize.timeline import build_play_notes, unroll_part_measures
 from sheet2midi.realize.timestral_curves import (
-    build_expressive_seed,
-    extract_score_covariates,
+    generate_timestral_curves,
     load_timestral_forecaster,
 )
 from sheet2midi.schema import ScoreIR
@@ -27,23 +27,14 @@ def _load_score(path: pathlib.Path) -> ScoreIR:
     return load_musicxml(path)
 
 
-def _pearson(xs: Sequence[float], ys: Sequence[float]) -> float:
-    n = min(len(xs), len(ys))
-    if n < 2:
+def _std(vals: Sequence[float]) -> float:
+    if len(vals) < 2:
         return 0.0
-    mx = sum(xs[:n]) / n
-    my = sum(ys[:n]) / n
-    vx = sum((x - mx) ** 2 for x in xs[:n])
-    vy = sum((y - my) ** 2 for y in ys[:n])
-    if vx < 1e-12 or vy < 1e-12:
-        return 0.0
-    cov = sum((xs[i] - mx) * (ys[i] - my) for i in range(n))
-    return cov / ((vx * vy) ** 0.5)
+    m = sum(vals) / len(vals)
+    return (sum((v - m) ** 2 for v in vals) / len(vals)) ** 0.5
 
 
 def _eval_score(path: pathlib.Path, model: object, model_name: str, strength: float) -> None:
-    import numpy as np  # type: ignore
-
     score = _load_score(path)
     print(f"\n================ {path.name} ================")
 
@@ -54,53 +45,46 @@ def _eval_score(path: pathlib.Path, model: object, model_name: str, strength: fl
     base_notes = sorted(base_perf.tracks[0].notes, key=lambda n: (n.tick_on, n.pitch))
     base_vels = [n.velocity for n in base_notes]
     base_cc11 = sum(tr["cc_counts"].get("11", 0) for tr in base_info["tracks"])
-    base_cc1 = sum(tr["cc_counts"].get("1", 0) for tr in base_info["tracks"])
     print(
         f"BASELINE: {base_ms:.1f}ms notes={base_info['total_notes']} "
         f"uniq_vel={len(set(base_vels))} vel={min(base_vels)}..{max(base_vels)} "
-        f"std={float(np.std(base_vels)):.2f} CC11={base_cc11} CC1={base_cc1}"
+        f"std={_std(base_vels):.2f} CC11={base_cc11}"
     )
 
     p0 = score.parts[0]
     unr = unroll_part_measures(p0.measures)
     pns, slurs = build_play_notes(p0, unr)
     dyn = DynamicCurvePlanner(p0, unr)
-    total_q = unr[-1].global_start + unr[-1].length_quarters
-    covs = extract_score_covariates(pns, slurs, dyn, total_q)
-    total_len = len(covs[0])
-    ctx_len = min(32, max(4, total_len // 3))
-    pred_len = max(1, total_len - ctx_len)
-    seed = build_expressive_seed(covs, ctx_len)
-    ctx_arr = np.asarray([seed], dtype=np.float32)
-    k_covs = np.asarray([[c[:ctx_len + pred_len] for c in covs]], dtype=np.float32)
+    tmap = TempoMap(score, unr)
 
-    tf0 = time.perf_counter()
-    fc = model.forecast(  # type: ignore[attr-defined]
-        ctx_arr,
-        prediction_length=pred_len,
-        known_covariates=k_covs,
-        clip_nonnegative=False,
+    tp0 = time.perf_counter()
+    plan = generate_timestral_curves(
+        pns,
+        slurs,
+        dyn,
+        tmap.total_quarters,
+        model_name=model_name,
+        strength=strength,
+        quantile=0.5,
+        forecaster=model,
+        instrument=p0.instrument,
+        tempo_source=tmap,
     )
-    fc_ms = (time.perf_counter() - tf0) * 1000.0
-    med = fc.median.detach().cpu().numpy()[0]
-    half = max(1, pred_len // 2)
-    print(f"RAW FORECAST (T={total_len}, ctx={ctx_len}, pred={pred_len}, infer={fc_ms:.1f}ms):")
-    for ci, cname in enumerate(("vel_norm", "cc_norm", "rub_norm")):
-        arr = med[ci]
-        r_pitch = _pearson(arr.tolist(), covs[0][ctx_len:ctx_len + pred_len])
-        r_meter = _pearson(arr.tolist(), covs[2][ctx_len:ctx_len + pred_len])
-        r_slur = _pearson(arr.tolist(), covs[3][ctx_len:ctx_len + pred_len])
-        r_dyn = _pearson(arr.tolist(), covs[4][ctx_len:ctx_len + pred_len])
-        print(
-            f"  {cname}: min={float(arr.min()):.3f} max={float(arr.max()):.3f} "
-            f"mean={float(arr.mean()):.3f} std={float(arr.std()):.3f} "
-            f"(h1_std={float(arr[:half].std()):.3f}, h2_std={float(arr[half:].std()):.3f}) "
-            f"corr(pitch={r_pitch:+.2f}, meter={r_meter:+.2f}, slur={r_slur:+.2f}, dyn={r_dyn:+.2f})"
-        )
-
-    q10 = fc.quantile(0.1).detach().cpu().numpy()[0][0]
-    q90 = fc.quantile(0.9).detach().cpu().numpy()[0][0]
-    print(f"  vel quantile spread (q90 minus q10 mean): {float((q90 - q10).mean()):.3f}")
+    tp_ms = (time.perf_counter() - tp0) * 1000.0
+    n = len(plan.velocity_offsets)
+    half = max(1, n // 2)
+    h1_vel = _std(plan.velocity_offsets[:half])
+    h2_vel = _std(plan.velocity_offsets[half:])
+    vel_ret = (h2_vel / h1_vel) if h1_vel > 1e-6 else 1.0
+    h1_cc = _std(plan.cc_offsets[:half])
+    h2_cc = _std(plan.cc_offsets[half:])
+    cc_ret = (h2_cc / h1_cc) if h1_cc > 1e-6 else 1.0
+    print(
+        f"ROLLING PLAN (steps={n}, windows={plan.window_count}, infer={tp_ms:.1f}ms): "
+        f"vel_std h1={h1_vel:.2f} h2={h2_vel:.2f} retention={vel_ret:.2f} | "
+        f"cc_std h1={h1_cc:.2f} h2={h2_cc:.2f} retention={cc_ret:.2f} | "
+        f"log_ioi_std={_std(plan.log_ioi_ratios):.4f} art_std={_std(plan.articulation_scales):.4f}"
+    )
 
     for q in (0.1, 0.5, 0.9):
         tt0 = time.perf_counter()
@@ -123,30 +107,22 @@ def _eval_score(path: pathlib.Path, model: object, model_name: str, strength: fl
             else -1
         )
         tm_cc11 = sum(tr["cc_counts"].get("11", 0) for tr in tm_info["tracks"])
-        tm_cc1 = sum(tr["cc_counts"].get("1", 0) for tr in tm_info["tracks"])
         print(
             f"TIMESTRAL q={q}: {tm_ms:.1f}ms issues={len(tm_issues)} "
             f"unclosed={tm_info['unclosed_notes']} notes={tm_info['total_notes']} "
             f"uniq_vel={len(set(tm_vels))} vel={min(tm_vels)}..{max(tm_vels)} "
-            f"std={float(np.std(tm_vels)):.2f} max_tick_shift={max_shift} "
-            f"CC11={tm_cc11} CC1={tm_cc1}"
+            f"std={_std(tm_vels):.2f} max_tick_shift={max_shift} CC11={tm_cc11}"
         )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     repo_root = pathlib.Path(__file__).resolve().parents[1]
-    parser = argparse.ArgumentParser(description="Benchmark live Timestral curves against baseline realization.")
+    parser = argparse.ArgumentParser(description="Benchmark rolling window Timestral curves against baseline.")
     parser.add_argument("scores", nargs="*", help="Optional score paths (.json, .musicxml, .mxl).")
-    parser.add_argument("--model", default="timestral-5m", help="Timestral alias or Hugging Face repo ID.")
-    parser.add_argument("--device", default="cpu", help="Inference device (cpu or cuda).")
+    parser.add_argument("--model", default="timestral-5m", help="Timestral alias or local checkpoint path.")
+    parser.add_argument("--device", default="cpu", help="Inference device (cpu, mps, cuda).")
     parser.add_argument("--strength", type=float, default=0.6, help="Curve strength from 0.0 to 1.0.")
     args = parser.parse_args(argv)
-
-    try:
-        import numpy  # noqa: F401
-    except ImportError:
-        print("Error: numpy is required for eval_timestral.py. Install optional extra '.[timestral]'.", file=sys.stderr)
-        return 1
 
     paths = (
         [pathlib.Path(p) for p in args.scores]

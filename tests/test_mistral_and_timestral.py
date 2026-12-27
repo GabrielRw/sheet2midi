@@ -260,9 +260,9 @@ class TestMistralAndTimestral(unittest.TestCase):
         self.assertTrue(fake.calls[0]["has_known_covariates"])
         self.assertFalse(fake.calls[0]["clip_nonnegative"])
         self.assertGreater(high_plan.velocity_offsets[-1], low_plan.velocity_offsets[-1])
-        self.assertTrue(all(-12.0 <= v <= 12.0 for v in high_plan.velocity_offsets))
-        self.assertTrue(all(-14.0 <= v <= 14.0 for v in high_plan.cc_offsets))
-        self.assertTrue(all(-0.06 <= v <= 0.06 for v in high_plan.rubato_offsets))
+        self.assertTrue(all(-14.0 <= v <= 14.0 for v in high_plan.velocity_offsets))
+        self.assertTrue(all(-16.0 <= v <= 16.0 for v in high_plan.cc_offsets))
+        self.assertTrue(all(-0.05 <= v <= 0.05 for v in high_plan.rubato_offsets))
 
     def test_realize_score_with_timestral_produces_valid_midi(self) -> None:
         score = _make_sample_score()

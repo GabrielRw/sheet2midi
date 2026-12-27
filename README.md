@@ -31,7 +31,10 @@ flowchart LR
   * `tempo.py`: Tempo word parser, `rit.`/`rall.`/`accel.` stepped ramps, relative `meno mosso` / `più mosso` steps, negation guards (`sans ralentir`, `senza rit`), `a tempo` / `I° Tempo` restoration, and globally merged fermata holds.
   * `ornaments.py`: Key aware diatonic trills, acciaccaturas, appoggiaturas, turns, mordents, and arpeggiated chords.
   * `performance.py`: Combines every expressive layer with articulation shaping, `slurred_to_next` legato overlap, `CC68`, `CC64` pedal, lyrics, breath gaps, concert pitch transposition, automatic channel allocation, optional seeded humanization, and optional Timestral 5M curves.
-  * `timestral_curves.py`: Optional `mistralai/Timestral-5M` adapter generating bounded velocity, `CC11` / `CC1`, and micro timing rubato curves conditioned on normalized score covariates.
+  * `timestral_curves.py`: Optional `mistralai/Timestral-5M` adapter with 5 residual expressive targets (`log_ioi_ratio`, `onset_micro_offset`, `velocity_residual`, `articulation_ratio`, `cc11_envelope_residual`), 14 continuous plus 4 categorical score covariates, and rolling phrase window crossfade to prevent long horizon variance collapse.
+* **`train/`**:
+  * `dataset.py`: Pure stdlib monotonic Needleman Wunsch score to MIDI aligner, multi style synthetic dataset generator, and grouped window JSONL builder.
+  * `finetune_timestral.py`: Optional PyTorch fine tuning loop using multi quantile pinball loss plus smoothness regularization, style token dropout, and held out evaluation.
 * **`midi/`**:
   * `smf.py`: Pure stdlib SMF Format 1 binary writer, parser, inspector, lyric meta event encoder, and `verify_midi()` structural checker guaranteeing clean event ordering and zero unclosed notes.
   * `preview.py`: Optional FluidSynth WAV preview helper.
@@ -69,7 +72,10 @@ PYTHONPATH=src python3 -m sheet2midi convert examples/piano_polyphonic.musicxml 
 
 ## CLI Reference
 
-* `sheet2midi convert <input> -o <output.mid> [--profile NAME] [--bpm FLOAT] [--humanize 0..1] [--ppq 960] [--strict] [--save-ir FILE] [--curve-model timestral-5m] [--curve-strength 0.5] [--curve-quantile 0.5] [--curve-device cpu]`
+* `sheet2midi convert <input> -o <output.mid> [--profile NAME] [--bpm FLOAT] [--humanize 0..1] [--ppq 960] [--strict] [--save-ir FILE] [--curve-model timestral-5m] [--curve-strength 0.5] [--curve-quantile 0.5] [--curve-style 0] [--curve-device cpu]`
+* `sheet2midi prepare-dataset (--manifest FILE | --synthetic-from PATH) -o <out_dir> [--styles 3] [--context-len 48] [--horizon-len 24] [--stride 12] [--val-ratio 0.15] [--json]`
+* `sheet2midi finetune --dataset <dir> -o <ckpt_dir> [--base-model timestral-5m] [--epochs 10] [--batch-size 8] [--lr 3e-4] [--smooth-weight 0.2] [--style-dropout 0.15] [--device auto] [--json]`
+* `sheet2midi eval-curves --checkpoint <ckpt> --dataset <dir> [--baseline timestral-5m] [--device auto] [--json]`
 * `sheet2midi validate <input> [--json]`
 * `sheet2midi inspect <file.mid> [--json]`
 * `sheet2midi doctor [--json]`

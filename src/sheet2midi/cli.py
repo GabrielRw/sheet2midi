@@ -21,6 +21,8 @@ from .midi.smf import inspect_midi, verify_midi, write_midi
 from .profiles import PROFILES
 from .realize.performance import realize_score
 from .schema import ScoreIR
+from .train.dataset import build_dataset_from_manifest, generate_synthetic_human_dataset
+from .train.finetune_timestral import evaluate_checkpoint, finetune_timestral
 from .verify.audit_render import export_musicxml
 from .verify.backtest import (
     backtest_score,
@@ -66,6 +68,7 @@ def _cmd_convert(args: argparse.Namespace) -> int:
         curve_strength=args.curve_strength,
         curve_quantile=args.curve_quantile,
         curve_device=args.curve_device,
+        curve_style_id=args.curve_style,
     )
     out_path = Path(args.output)
     write_midi(perf, out_path)
@@ -215,6 +218,100 @@ def _cmd_repair(args: argparse.Namespace) -> int:
             f"warnings {summary['before_warnings']} -> {summary['after_warnings']}."
         )
     return 0 if summary["after_errors"] == 0 else 1
+
+
+def _cmd_prepare_dataset(args: argparse.Namespace) -> int:
+    if args.manifest:
+        summary = build_dataset_from_manifest(
+            args.manifest,
+            args.output,
+            context_len=args.context_len,
+            horizon_len=args.horizon_len,
+            stride=args.stride,
+            val_ratio=args.val_ratio,
+            seed=args.seed,
+        )
+    elif args.synthetic_from:
+        src = Path(args.synthetic_from)
+        if src.is_dir():
+            files = sorted(
+                p for p in src.iterdir()
+                if p.is_file() and p.suffix.lower() in (".json", ".xml", ".musicxml", ".mxl")
+            )
+        elif src.is_file():
+            files = [src]
+        else:
+            raise ValueError(f"Score path does not exist: {src}")
+        summary = generate_synthetic_human_dataset(
+            files,
+            args.output,
+            styles=args.styles,
+            context_len=args.context_len,
+            horizon_len=args.horizon_len,
+            stride=args.stride,
+            val_ratio=args.val_ratio,
+            seed=args.seed,
+        )
+    else:
+        raise ValueError("Specify either --manifest or --synthetic-from.")
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(
+            f"Prepared dataset in {args.output}: train={summary['train_windows']} val={summary['val_windows']} "
+            f"groups={summary['groups_train']}/{summary['groups_val']} "
+            f"mean_align={summary['mean_alignment_rate']}"
+        )
+    return 0
+
+
+def _cmd_finetune(args: argparse.Namespace) -> int:
+    report = finetune_timestral(
+        args.dataset,
+        args.output,
+        base_model=args.base_model,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        weight_decay=args.weight_decay,
+        smooth_weight=args.smooth_weight,
+        style_dropout=args.style_dropout,
+        device=args.device,
+        seed=args.seed,
+    )
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(
+            f"Saved fine tuned checkpoint to {report['checkpoint_dir']} "
+            f"(device={report['device']}, init_val={report['initial_val_loss']}, "
+            f"best_val={report['best_val_loss']}, final_train={report['final_train_loss']})."
+        )
+    return 0
+
+
+def _cmd_eval_curves(args: argparse.Namespace) -> int:
+    report = evaluate_checkpoint(
+        args.checkpoint,
+        args.dataset,
+        baseline=args.baseline,
+        device=args.device,
+    )
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        ck = report["checkpoint"]
+        print(
+            f"Checkpoint {ck['model']}: pinball={ck['pinball_loss']} "
+            f"q10_q90_cov={ck['q10_q90_coverage']} windows={ck['val_windows']}"
+        )
+        if "baseline" in report:
+            bs = report["baseline"]
+            print(
+                f"Baseline   {bs['model']}: pinball={bs['pinball_loss']} "
+                f"q10_q90_cov={bs['q10_q90_coverage']} delta={report['pinball_delta']:+.5f}"
+            )
+    return 0
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -474,6 +571,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_conv.add_argument("--curve-strength", type=float, default=0.5, help="Expressive curve strength from 0.0 to 1.0.")
     p_conv.add_argument("--curve-quantile", type=float, default=0.5, help="Timestral quantile from 0.01 to 0.99 (default 0.5).")
     p_conv.add_argument("--curve-device", default="cpu", help="Device for Timestral inference (cpu or cuda).")
+    p_conv.add_argument("--curve-style", type=int, default=0, help="Performer style ID for fine tuned Timestral models.")
     p_conv.set_defaults(func=_cmd_convert)
 
     p_val = sub.add_parser("validate", help="Validate ScoreIR or MusicXML invariants.")
@@ -558,6 +656,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_bt.add_argument("--report", default=None, help="Optional path to write JSON backtest report.")
     p_bt.add_argument("--json", action="store_true", help="Emit JSON summary to stdout.")
     p_bt.set_defaults(func=_cmd_backtest)
+
+    p_ds = sub.add_parser("prepare-dataset", help="Align score and MIDI pairs into windowed JSONL training data.")
+    p_ds.add_argument("--manifest", default=None, help="CSV or JSON manifest of score_path and midi_path pairs.")
+    p_ds.add_argument("--synthetic-from", default=None, help="Score file or directory to synthesize multi style training pairs.")
+    p_ds.add_argument("-o", "--output", required=True, help="Output directory for train.jsonl and val.jsonl.")
+    p_ds.add_argument("--styles", type=int, default=3, help="Number of synthetic styles per score (default 3).")
+    p_ds.add_argument("--context-len", type=int, default=48, help="Window context length in eighth notes.")
+    p_ds.add_argument("--horizon-len", type=int, default=24, help="Window horizon length in eighth notes.")
+    p_ds.add_argument("--stride", type=int, default=12, help="Window stride in eighth notes.")
+    p_ds.add_argument("--val-ratio", type=float, default=0.15, help="Fraction of piece groups held out for validation.")
+    p_ds.add_argument("--seed", type=int, default=42, help="Random seed.")
+    p_ds.add_argument("--json", action="store_true", help="Emit JSON summary.")
+    p_ds.set_defaults(func=_cmd_prepare_dataset)
+
+    p_ft = sub.add_parser("finetune", help="Fine tune Timestral on aligned expressive performance windows.")
+    p_ft.add_argument("--dataset", required=True, help="Dataset directory containing train.jsonl and val.jsonl.")
+    p_ft.add_argument("-o", "--output", required=True, help="Output checkpoint directory.")
+    p_ft.add_argument("--base-model", default="timestral-5m", help="Base Timestral alias or local checkpoint path.")
+    p_ft.add_argument("--epochs", type=int, default=10, help="Training epochs (default 10).")
+    p_ft.add_argument("--batch-size", type=int, default=8, help="Batch size (default 8).")
+    p_ft.add_argument("--lr", type=float, default=3e-4, help="Learning rate (default 3e-4).")
+    p_ft.add_argument("--weight-decay", type=float, default=1e-2, help="Weight decay (default 1e-2).")
+    p_ft.add_argument("--smooth-weight", type=float, default=0.2, help="Smoothness loss weight (default 0.2).")
+    p_ft.add_argument("--style-dropout", type=float, default=0.15, help="Style token dropout probability.")
+    p_ft.add_argument("--device", default="auto", help="Training device (auto, cpu, mps, cuda).")
+    p_ft.add_argument("--seed", type=int, default=42, help="Random seed.")
+    p_ft.add_argument("--json", action="store_true", help="Emit JSON summary.")
+    p_ft.set_defaults(func=_cmd_finetune)
+
+    p_ec = sub.add_parser("eval-curves", help="Evaluate a Timestral checkpoint against held out val.jsonl.")
+    p_ec.add_argument("--checkpoint", required=True, help="Checkpoint directory or Hugging Face repo ID.")
+    p_ec.add_argument("--dataset", required=True, help="Dataset directory containing val.jsonl.")
+    p_ec.add_argument("--baseline", default=None, help="Optional baseline model alias or checkpoint to compare against.")
+    p_ec.add_argument("--device", default="auto", help="Inference device (auto, cpu, mps, cuda).")
+    p_ec.add_argument("--json", action="store_true", help="Emit JSON summary.")
+    p_ec.set_defaults(func=_cmd_eval_curves)
 
     return parser
 

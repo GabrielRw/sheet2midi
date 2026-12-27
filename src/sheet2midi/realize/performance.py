@@ -310,6 +310,8 @@ def _realize_part(
                 note_len = raw_len + max(0, profile.legato_overlap_ticks // 2)
             else:
                 note_len = max(12, round(raw_len * (1.0 if is_ornamented else gate)))
+                if curve_plan is not None and not is_ornamented and not pn.slurred_to_next:
+                    note_len = max(12, round(note_len * curve_plan.articulation_scale_at(onset_q)))
                 if pn.slurred_to_next and o_idx == len(orn_events) - 1 and not pn.breath_after:
                     note_len = max(note_len, raw_len + profile.legato_overlap_ticks)
             t_off = t_on + note_len
@@ -367,6 +369,7 @@ def realize_score(
     curve_strength: float = 0.5,
     curve_quantile: float = 0.5,
     curve_device: str = "cpu",
+    curve_style_id: int = 0,
     curve_forecaster: Any = None,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
@@ -450,6 +453,9 @@ def realize_score(
                 quantile=curve_quantile,
                 device=curve_device,
                 forecaster=active_forecaster,
+                instrument=part.instrument,
+                style_id=curve_style_id,
+                tempo_source=tempo_map,
             )
         track = _realize_part(
             part,

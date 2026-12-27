@@ -21,7 +21,11 @@ from .performance import (
 from .tempo import TempoMap
 from .timeline import PlayNote, UnrolledMeasure, build_play_notes, unroll_part_measures
 from .timestral_curves import (
+    CATEGORICAL_COVARIATE_NAMES,
+    CONTINUOUS_COVARIATE_NAMES,
+    TARGET_CHANNEL_NAMES,
     ExpressiveCurvePlan,
+    extract_rich_covariates,
     extract_score_covariates,
     generate_timestral_curves,
     load_timestral_forecaster,
@@ -51,7 +55,11 @@ __all__ = [
     "RealizedTrack",
     "RealizedPerformance",
     "realize_score",
+    "TARGET_CHANNEL_NAMES",
+    "CONTINUOUS_COVARIATE_NAMES",
+    "CATEGORICAL_COVARIATE_NAMES",
     "ExpressiveCurvePlan",
+    "extract_rich_covariates",
     "extract_score_covariates",
     "generate_timestral_curves",
     "load_timestral_forecaster",

@@ -23,10 +23,11 @@ Use this workflow once a score has passed `sheet2midi validate` with zero errors
    * Optional flags:
      * `--bpm <float>`: override initial tempo when the score lacks a metronome mark.
      * `--humanize <0.0..1.0>`: add deterministic micro timing and subtle velocity variation.
-     * `--curve-model timestral-5m`: generate bounded expressive velocity, CC, and micro timing curves with Mistral Timestral 5M (requires optional `timestral` extra).
+     * `--curve-model timestral-5m`: generate bounded expressive curves (`log_ioi_ratio`, `onset_micro_offset`, `velocity_residual`, `articulation_ratio`, `cc11_envelope_residual`) using rolling phrase windows (accepts a Timestral alias or a local fine tuned checkpoint directory).
      * `--curve-strength <0.0..1.0>`: scale Timestral curve intensity (default `0.5`).
      * `--curve-quantile <0.01..0.99>`: select forecast quantile (default `0.5`).
-     * `--curve-device <cpu|cuda>`: choose inference device (default `cpu`).
+     * `--curve-style <int>`: select performer style ID for fine tuned checkpoints (default `0`).
+     * `--curve-device <cpu|mps|cuda>`: choose inference device (default `cpu`).
      * `--save-ir <path>`: persist the parsed ScoreIR when converting directly from MusicXML or PDF.
    * Key realization guarantees:
      * Partial chord ties stay isolated per pitch (`Pitch.tie_start` / `Pitch.tie_stop`).

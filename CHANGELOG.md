@@ -2,6 +2,16 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.4.0 (2026-12-27)
+
+### Added
+
+* Upgraded Timestral expressive curve engine to 5 residual musical targets (`log_ioi_ratio`, `onset_micro_offset`, `velocity_residual`, `articulation_ratio`, `cc11_envelope_residual`) with 14 continuous and 4 categorical score covariates.
+* Rolling phrase window inference with raised cosine overlap blending in `generate_timestral_curves()` preventing long horizon variance collapse.
+* Pure stdlib `sheet2midi.train.dataset` module with pitch aware Needleman Wunsch score to MIDI alignment, `decode_midi_ccs()` helper, multi style synthetic dataset generation, and leak free grouped JSONL window splitting.
+* Optional `sheet2midi.train.finetune_timestral` PyTorch trainer using multi quantile pinball loss, first difference smoothness regularization, style token dropout, and held out evaluation (`q10` to `q90` coverage, Pearson `r`, MAE).
+* CLI subcommands `prepare-dataset`, `finetune`, and `eval-curves`, plus `--curve-style` on `convert`.
+
 ## 0.3.0 (2026-12-27)
 
 ### Added

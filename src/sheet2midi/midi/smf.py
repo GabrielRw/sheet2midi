@@ -437,6 +437,66 @@ def decode_midi_notes(data: bytes) -> list[dict[str, Any]]:
     return notes
 
 
+def decode_midi_ccs(data: bytes, controllers: set[int] | None = None) -> list[dict[str, Any]]:
+    """Decode Standard MIDI File bytes into a sorted list of control change dicts."""
+    if len(data) < 14 or data[:4] != b"MThd":
+        raise ValueError("Not a valid MIDI file (missing MThd header)")
+    hdr_len, _, ntrks, _ = struct.unpack(">IHHH", data[4:14])
+    pos = 8 + hdr_len
+    events: list[dict[str, Any]] = []
+
+    for t_idx in range(ntrks):
+        if pos + 8 > len(data):
+            break
+        chunk_id, chunk_len = struct.unpack(">4sI", data[pos:pos + 8])
+        pos += 8
+        chunk_end = min(len(data), pos + chunk_len)
+        if chunk_id != b"MTrk":
+            pos = chunk_end
+            continue
+
+        cur_tick = 0
+        running_status = 0
+        while pos < chunk_end:
+            delta, pos = decode_vlq(data, pos)
+            cur_tick += delta
+            if pos >= chunk_end:
+                break
+            status = data[pos]
+            if status & 0x80:
+                pos += 1
+                if status < 0xF0:
+                    running_status = status
+            else:
+                status = running_status
+
+            if status == 0xFF:
+                meta_type = data[pos]
+                pos += 1
+                m_len, pos = decode_vlq(data, pos)
+                pos += m_len
+                if meta_type == 0x2F:
+                    pos = chunk_end
+                    break
+            elif status in (0xF0, 0xF7):
+                sx_len, pos = decode_vlq(data, pos)
+                pos += sx_len
+            else:
+                msg_type = status & 0xF0
+                ch = status & 0x0F
+                if msg_type in (0xC0, 0xD0):
+                    pos += 1
+                else:
+                    d1, d2 = data[pos], data[pos + 1]
+                    pos += 2
+                    if msg_type == 0xB0 and (controllers is None or d1 in controllers):
+                        events.append({"track": t_idx, "channel": ch, "tick": cur_tick, "controller": d1, "value": d2})
+        pos = chunk_end
+
+    events.sort(key=lambda e: (e["tick"], e["controller"]))
+    return events
+
+
 def inspect_midi(path: Union[str, Path]) -> dict[str, Any]:
     """Read and inspect a MIDI file from disk."""
     p = Path(path)
