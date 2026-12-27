@@ -615,6 +615,19 @@ class TestTrainingPipeline(unittest.TestCase):
         self.assertTrue(up_change and down_change, cc64)
         self.assertGreater(down_change[0], up_change[0])
 
+    def test_satie_gymnopedie_1_validates_and_realizes(self) -> None:
+        from sheet2midi.verify.validator import validate_score
+
+        repo_root = Path(__file__).resolve().parents[1]
+        satie = ScoreIR.load_json(repo_root / "examples" / "satie_gymnopedie_1.json")
+        v_rep = validate_score(satie)
+        self.assertTrue(v_rep.ok, v_rep.errors)
+        self.assertEqual(len(v_rep.errors), 0)
+        perf = realize_score(satie, ppq=960)
+        info = parse_midi(write_midi(perf))
+        self.assertEqual(verify_midi(info), [])
+        self.assertEqual(info["unclosed_notes"], 0)
+
     def test_finetune_without_optional_deps_errors_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict("sys.modules", {"timestral": None}):
