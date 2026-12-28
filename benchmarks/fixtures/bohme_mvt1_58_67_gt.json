@@ -1,0 +1,2771 @@
+{
+  "title": "Bohme Op. 18 Mvt I mm. 58-67 (1899 Jurgenson Ground Truth)",
+  "composer": "Oskar Böhme",
+  "tempo_marks": [
+    {
+      "measure": 58,
+      "onset": 0,
+      "bpm": 108,
+      "text": "Allegro moderato"
+    }
+  ],
+  "parts": [
+    {
+      "id": "P1",
+      "name": "Bb Trumpet",
+      "instrument": "trumpet_bb",
+      "midi_channel": 0,
+      "midi_program": 56,
+      "transpose_semitones": -2,
+      "staves": 1,
+      "measures": [
+        {
+          "number": 58,
+          "events": [
+            {
+              "id": "m58_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 61,
+                  "step": "C",
+                  "octave": 4,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m58_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 65,
+                  "step": "E",
+                  "octave": 4,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m58_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m58_n3",
+              "voice": "1",
+              "staff": 1,
+              "onset": "2/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 65,
+                  "step": "E",
+                  "octave": 4,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m58_n4",
+              "voice": "1",
+              "staff": 1,
+              "onset": "5/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m58_n5",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 73,
+                  "step": "C",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m58_n6",
+              "voice": "1",
+              "staff": 1,
+              "onset": "7/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m58_n7",
+              "voice": "1",
+              "staff": 1,
+              "onset": "4/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 73,
+                  "step": "C",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m58_n8",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 77,
+                  "step": "E",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m58_n9",
+              "voice": "1",
+              "staff": 1,
+              "onset": "5/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 73,
+                  "step": "C",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m58_n10",
+              "voice": "1",
+              "staff": 1,
+              "onset": "11/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 77,
+                  "step": "E",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m58_n11",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": 1,
+              "pitches": [
+                {
+                  "midi": 78,
+                  "step": "F",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m58_n12",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3,
+              "duration": 1,
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            }
+          ],
+          "time_signature": {
+            "numerator": 4,
+            "denominator": 4
+          },
+          "key_signature": {
+            "fifths": -2,
+            "mode": "minor"
+          }
+        },
+        {
+          "number": 59,
+          "events": [
+            {
+              "id": "m59_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 62,
+                  "step": "D",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m59_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m59_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 71,
+                  "step": "B",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m59_n3",
+              "voice": "1",
+              "staff": 1,
+              "onset": "2/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m59_n4",
+              "voice": "1",
+              "staff": 1,
+              "onset": "5/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 71,
+                  "step": "B",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m59_n5",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m59_n6",
+              "voice": "1",
+              "staff": 1,
+              "onset": "7/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 71,
+                  "step": "B",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m59_n7",
+              "voice": "1",
+              "staff": 1,
+              "onset": "4/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m59_n8",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 79,
+                  "step": "G",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m59_n9",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 62,
+                  "step": "D",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m59_n10",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 66,
+                  "step": "F",
+                  "octave": 4,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m59_n11",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m59_n12",
+              "voice": "1",
+              "staff": 1,
+              "onset": "8/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 66,
+                  "step": "F",
+                  "octave": 4,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m59_n13",
+              "voice": "1",
+              "staff": 1,
+              "onset": "17/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m59_n14",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m59_n15",
+              "voice": "1",
+              "staff": 1,
+              "onset": "19/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m59_n16",
+              "voice": "1",
+              "staff": 1,
+              "onset": "10/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m59_n17",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 78,
+                  "step": "F",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            }
+          ]
+        },
+        {
+          "number": 60,
+          "events": [
+            {
+              "id": "m60_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 57,
+                  "step": "A",
+                  "octave": 3
+                }
+              ]
+            },
+            {
+              "id": "m60_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 64,
+                  "step": "E",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m60_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m60_n3",
+              "voice": "1",
+              "staff": 1,
+              "onset": "2/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 64,
+                  "step": "E",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m60_n4",
+              "voice": "1",
+              "staff": 1,
+              "onset": "5/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m60_n5",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 73,
+                  "step": "C",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m60_n6",
+              "voice": "1",
+              "staff": 1,
+              "onset": "7/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m60_n7",
+              "voice": "1",
+              "staff": 1,
+              "onset": "4/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 73,
+                  "step": "C",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m60_n8",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 76,
+                  "step": "E",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m60_n9",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m60_n10",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 76,
+                  "step": "E",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m60_n11",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 77,
+                  "step": "F",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m60_n12",
+              "voice": "1",
+              "staff": 1,
+              "onset": "8/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 76,
+                  "step": "E",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m60_n13",
+              "voice": "1",
+              "staff": 1,
+              "onset": "17/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m60_n14",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 73,
+                  "step": "C",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m60_n15",
+              "voice": "1",
+              "staff": 1,
+              "onset": "19/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m60_n16",
+              "voice": "1",
+              "staff": 1,
+              "onset": "10/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m60_n17",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 65,
+                  "step": "F",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            }
+          ]
+        },
+        {
+          "number": 61,
+          "events": [
+            {
+              "id": "m61_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 76,
+                  "step": "E",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 77,
+                  "step": "F",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n3",
+              "voice": "1",
+              "staff": 1,
+              "onset": "2/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 76,
+                  "step": "E",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n4",
+              "voice": "1",
+              "staff": 1,
+              "onset": "5/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m61_n5",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 73,
+                  "step": "C",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m61_n6",
+              "voice": "1",
+              "staff": 1,
+              "onset": "7/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n7",
+              "voice": "1",
+              "staff": 1,
+              "onset": "4/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m61_n8",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 65,
+                  "step": "F",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m61_n9",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n10",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 76,
+                  "step": "E",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n11",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 77,
+                  "step": "F",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n12",
+              "voice": "1",
+              "staff": 1,
+              "onset": "8/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 76,
+                  "step": "E",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n13",
+              "voice": "1",
+              "staff": 1,
+              "onset": "17/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m61_n14",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 73,
+                  "step": "C",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m61_n15",
+              "voice": "1",
+              "staff": 1,
+              "onset": "19/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m61_n16",
+              "voice": "1",
+              "staff": 1,
+              "onset": "10/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 71,
+                  "step": "B",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m61_n17",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            }
+          ]
+        },
+        {
+          "number": 62,
+          "events": [
+            {
+              "id": "m62_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m62_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 76,
+                  "step": "E",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m62_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 77,
+                  "step": "F",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m62_n3",
+              "voice": "1",
+              "staff": 1,
+              "onset": "2/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 76,
+                  "step": "E",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m62_n4",
+              "voice": "1",
+              "staff": 1,
+              "onset": "5/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m62_n5",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 73,
+                  "step": "C",
+                  "octave": 5,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m62_n6",
+              "voice": "1",
+              "staff": 1,
+              "onset": "7/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m62_n7",
+              "voice": "1",
+              "staff": 1,
+              "onset": "4/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 71,
+                  "step": "B",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m62_n8",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m62_n9",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m62_n10",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m62_n11",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 75,
+                  "step": "E",
+                  "octave": 5,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m62_n12",
+              "voice": "1",
+              "staff": 1,
+              "onset": "8/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m62_n13",
+              "voice": "1",
+              "staff": 1,
+              "onset": "17/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m62_n14",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 71,
+                  "step": "B",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m62_n15",
+              "voice": "1",
+              "staff": 1,
+              "onset": "19/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m62_n16",
+              "voice": "1",
+              "staff": 1,
+              "onset": "10/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m62_n17",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 63,
+                  "step": "E",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            }
+          ]
+        },
+        {
+          "number": 63,
+          "events": [
+            {
+              "id": "m63_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m63_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m63_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 75,
+                  "step": "E",
+                  "octave": 5,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m63_n3",
+              "voice": "1",
+              "staff": 1,
+              "onset": "2/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m63_n4",
+              "voice": "1",
+              "staff": 1,
+              "onset": "5/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m63_n5",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 71,
+                  "step": "B",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m63_n6",
+              "voice": "1",
+              "staff": 1,
+              "onset": "7/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m63_n7",
+              "voice": "1",
+              "staff": 1,
+              "onset": "4/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m63_n8",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 63,
+                  "step": "E",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m63_n9",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m63_n10",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m63_n11",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 75,
+                  "step": "E",
+                  "octave": 5,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m63_n12",
+              "voice": "1",
+              "staff": 1,
+              "onset": "8/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m63_n13",
+              "voice": "1",
+              "staff": 1,
+              "onset": "17/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m63_n14",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 71,
+                  "step": "B",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m63_n15",
+              "voice": "1",
+              "staff": 1,
+              "onset": "19/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m63_n16",
+              "voice": "1",
+              "staff": 1,
+              "onset": "10/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m63_n17",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 65,
+                  "step": "F",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            }
+          ]
+        },
+        {
+          "number": 64,
+          "events": [
+            {
+              "id": "m64_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m64_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m64_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 75,
+                  "step": "E",
+                  "octave": 5,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m64_n3",
+              "voice": "1",
+              "staff": 1,
+              "onset": "2/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m64_n4",
+              "voice": "1",
+              "staff": 1,
+              "onset": "5/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m64_n5",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 71,
+                  "step": "B",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m64_n6",
+              "voice": "1",
+              "staff": 1,
+              "onset": "7/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m64_n7",
+              "voice": "1",
+              "staff": 1,
+              "onset": "4/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m64_n8",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 65,
+                  "step": "F",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m64_n9",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m64_n10",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m64_n11",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m64_n12",
+              "voice": "1",
+              "staff": 1,
+              "onset": "8/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m64_n13",
+              "voice": "1",
+              "staff": 1,
+              "onset": "17/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m64_n14",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m64_n15",
+              "voice": "1",
+              "staff": 1,
+              "onset": "19/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m64_n16",
+              "voice": "1",
+              "staff": 1,
+              "onset": "10/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 65,
+                  "step": "F",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m64_n17",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 62,
+                  "step": "D",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            }
+          ]
+        },
+        {
+          "number": 65,
+          "events": [
+            {
+              "id": "m65_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m65_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m65_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m65_n3",
+              "voice": "1",
+              "staff": 1,
+              "onset": "2/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m65_n4",
+              "voice": "1",
+              "staff": 1,
+              "onset": "5/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m65_n5",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 68,
+                  "step": "G",
+                  "octave": 4,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m65_n6",
+              "voice": "1",
+              "staff": 1,
+              "onset": "7/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m65_n7",
+              "voice": "1",
+              "staff": 1,
+              "onset": "4/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m65_n8",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.5,
+              "duration": 0.5,
+              "pitches": [
+                {
+                  "midi": 75,
+                  "step": "E",
+                  "octave": 5,
+                  "alter": -1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m65_n9",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": 0.375,
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m65_n10",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.375,
+              "duration": 0.125,
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m65_n11",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m65_n12",
+              "voice": "1",
+              "staff": 1,
+              "onset": "8/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m65_n13",
+              "voice": "1",
+              "staff": 1,
+              "onset": "17/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m65_n14",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m65_n15",
+              "voice": "1",
+              "staff": 1,
+              "onset": "19/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m65_n16",
+              "voice": "1",
+              "staff": 1,
+              "onset": "10/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m65_n17",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m65_n18",
+              "voice": "1",
+              "staff": 1,
+              "onset": "11/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m65_n19",
+              "voice": "1",
+              "staff": 1,
+              "onset": "23/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            }
+          ]
+        },
+        {
+          "number": 66,
+          "events": [
+            {
+              "id": "m66_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 1,
+              "pitches": [
+                {
+                  "midi": 66,
+                  "step": "F",
+                  "octave": 4,
+                  "alter": 1,
+                  "tie_start": true
+                }
+              ],
+              "tie_start": true
+            },
+            {
+              "id": "m66_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": 0.25,
+              "pitches": [
+                {
+                  "midi": 66,
+                  "step": "F",
+                  "octave": 4,
+                  "alter": 1
+                }
+              ]
+            },
+            {
+              "id": "m66_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.25,
+              "duration": 0.25,
+              "pitches": [
+                {
+                  "midi": 62,
+                  "step": "D",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m66_n3",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.5,
+              "duration": 0.25,
+              "pitches": [
+                {
+                  "midi": 66,
+                  "step": "F",
+                  "octave": 4,
+                  "alter": 1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m66_n4",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1.75,
+              "duration": 0.25,
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m66_n5",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m66_n6",
+              "voice": "1",
+              "staff": 1,
+              "onset": "13/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 75,
+                  "step": "E",
+                  "octave": 5,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m66_n7",
+              "voice": "1",
+              "staff": 1,
+              "onset": "7/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m66_n8",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m66_n9",
+              "voice": "1",
+              "staff": 1,
+              "onset": "8/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 74,
+                  "step": "D",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m66_n10",
+              "voice": "1",
+              "staff": 1,
+              "onset": "17/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m66_n11",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m66_n12",
+              "voice": "1",
+              "staff": 1,
+              "onset": "19/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 72,
+                  "step": "C",
+                  "octave": 5
+                }
+              ]
+            },
+            {
+              "id": "m66_n13",
+              "voice": "1",
+              "staff": 1,
+              "onset": "10/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m66_n14",
+              "voice": "1",
+              "staff": 1,
+              "onset": 3.5,
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ],
+              "articulations": [
+                "staccato"
+              ]
+            },
+            {
+              "id": "m66_n15",
+              "voice": "1",
+              "staff": 1,
+              "onset": "11/3",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 70,
+                  "step": "B",
+                  "octave": 4,
+                  "alter": -1
+                }
+              ]
+            },
+            {
+              "id": "m66_n16",
+              "voice": "1",
+              "staff": 1,
+              "onset": "23/6",
+              "duration": "1/6",
+              "pitches": [
+                {
+                  "midi": 69,
+                  "step": "A",
+                  "octave": 4
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "number": 67,
+          "events": [
+            {
+              "id": "m67_n0",
+              "voice": "1",
+              "staff": 1,
+              "onset": 0,
+              "duration": 1,
+              "pitches": [
+                {
+                  "midi": 67,
+                  "step": "G",
+                  "octave": 4
+                }
+              ]
+            },
+            {
+              "id": "m67_n1",
+              "voice": "1",
+              "staff": 1,
+              "onset": 1,
+              "duration": 1,
+              "pitches": []
+            },
+            {
+              "id": "m67_n2",
+              "voice": "1",
+              "staff": 1,
+              "onset": 2,
+              "duration": 2,
+              "pitches": []
+            }
+          ]
+        }
+      ],
+      "slurs": [
+        {
+          "start_event_id": "m58_n2",
+          "end_event_id": "m58_n3",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m58_n5",
+          "end_event_id": "m58_n6",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m58_n8",
+          "end_event_id": "m58_n9",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m58_n11",
+          "end_event_id": "m58_n12",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m59_n2",
+          "end_event_id": "m59_n3",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m59_n5",
+          "end_event_id": "m59_n6",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m59_n11",
+          "end_event_id": "m59_n12",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m59_n14",
+          "end_event_id": "m59_n15",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m60_n2",
+          "end_event_id": "m60_n3",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m60_n5",
+          "end_event_id": "m60_n6",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m60_n11",
+          "end_event_id": "m60_n12",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m60_n14",
+          "end_event_id": "m60_n15",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m61_n2",
+          "end_event_id": "m61_n3",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m61_n5",
+          "end_event_id": "m61_n6",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m61_n11",
+          "end_event_id": "m61_n12",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m61_n14",
+          "end_event_id": "m61_n15",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m62_n2",
+          "end_event_id": "m62_n3",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m62_n5",
+          "end_event_id": "m62_n6",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m62_n11",
+          "end_event_id": "m62_n12",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m62_n14",
+          "end_event_id": "m62_n15",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m63_n2",
+          "end_event_id": "m63_n3",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m63_n5",
+          "end_event_id": "m63_n6",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m63_n11",
+          "end_event_id": "m63_n12",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m63_n14",
+          "end_event_id": "m63_n15",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m64_n2",
+          "end_event_id": "m64_n3",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m64_n5",
+          "end_event_id": "m64_n6",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m64_n11",
+          "end_event_id": "m64_n12",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m64_n14",
+          "end_event_id": "m64_n15",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m65_n2",
+          "end_event_id": "m65_n3",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m65_n5",
+          "end_event_id": "m65_n6",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m65_n11",
+          "end_event_id": "m65_n12",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m65_n14",
+          "end_event_id": "m65_n15",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m65_n17",
+          "end_event_id": "m65_n18",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m66_n6",
+          "end_event_id": "m66_n7",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m66_n9",
+          "end_event_id": "m66_n10",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m66_n11",
+          "end_event_id": "m66_n12",
+          "voice": "1",
+          "staff": 1
+        },
+        {
+          "start_event_id": "m66_n15",
+          "end_event_id": "m66_n16",
+          "voice": "1",
+          "staff": 1
+        }
+      ],
+      "dynamics": [
+        {
+          "measure": 60,
+          "onset": 2,
+          "mark": "p",
+          "staff": 1
+        },
+        {
+          "measure": 67,
+          "onset": 0,
+          "mark": "f",
+          "staff": 1
+        }
+      ],
+      "hairpins": [
+        {
+          "start_measure": 66,
+          "start_onset": 0,
+          "end_measure": 66,
+          "end_onset": 4,
+          "kind": "cresc",
+          "staff": 1
+        }
+      ],
+      "expressions": [],
+      "pedals": []
+    }
+  ]
+}

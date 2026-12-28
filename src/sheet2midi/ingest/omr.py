@@ -231,7 +231,11 @@ def apply_vision_patch(score: ScoreIR, patch: dict[str, Any]) -> ScoreIR:
         if "staves" in p_patch:
             part.staves = max(1, int(p_patch["staves"]))
         measures_by_num = {m.number: m for m in part.measures}
+        event_to_measure = {ev.id: m.number for m in part.measures for ev in m.events}
         events_by_id = {ev.id: ev for m in part.measures for ev in m.events}
+        patched_measure_nums: set[int] = {
+            int(mn) for mn in (p_patch.get("replace_measures") or [])
+        }
 
         for m_patch in p_patch.get("measures", []) or []:
             m_num = int(m_patch["number"])
@@ -239,9 +243,19 @@ def apply_vision_patch(score: ScoreIR, patch: dict[str, Any]) -> ScoreIR:
                 continue
             measure = measures_by_num[m_num]
             if "events" in m_patch:
+                old_ids = {ev.id for ev in measure.events}
+                for oid in old_ids:
+                    events_by_id.pop(oid, None)
                 measure.events = [NoteEvent.from_dict(e) for e in m_patch["events"]]
                 for ev in measure.events:
                     events_by_id[ev.id] = ev
+                    event_to_measure[ev.id] = m_num
+                patched_measure_nums.add(m_num)
+                # Drop slurs orphaned by replaced measure events
+                part.slurs = [
+                    sl for sl in part.slurs
+                    if sl.start_event_id not in old_ids and sl.end_event_id not in old_ids
+                ]
             if "time_signature" in m_patch:
                 ts = m_patch["time_signature"]
                 measure.time_signature = TimeSignature.from_dict(ts) if ts else None
@@ -278,13 +292,63 @@ def apply_vision_patch(score: ScoreIR, patch: dict[str, Any]) -> ScoreIR:
             if "onset" in ev_patch:
                 ev.onset = to_fraction(ev_patch["onset"])
 
+        replace_all_markings = bool(p_patch.get("replace_markings", False))
+
+        if p_patch.get("slurs") is not None and (p_patch.get("replace_slurs") or replace_all_markings):
+            target_slur_ms = patched_measure_nums
+            if target_slur_ms:
+                part.slurs = [
+                    sl for sl in part.slurs
+                    if event_to_measure.get(sl.start_event_id) not in target_slur_ms
+                    and event_to_measure.get(sl.end_event_id) not in target_slur_ms
+                ]
+            else:
+                part.slurs = []
+        existing_slur_keys = {
+            (sl.start_event_id, sl.end_event_id, sl.voice, sl.staff)
+            for sl in part.slurs
+        }
         for sl in p_patch.get("slurs", []) or []:
-            part.slurs.append(SlurSpan.from_dict(sl))
-        for dm in p_patch.get("dynamics", []) or []:
-            part.dynamics.append(DynamicMark.from_dict(dm))
-        for hp in p_patch.get("hairpins", []) or []:
-            part.hairpins.append(HairpinSpan.from_dict(hp))
-        for ex in p_patch.get("expressions", []) or []:
-            part.expressions.append(ExpressionMark.from_dict(ex))
+            new_sl = SlurSpan.from_dict(sl)
+            key = (new_sl.start_event_id, new_sl.end_event_id, new_sl.voice, new_sl.staff)
+            if key not in existing_slur_keys:
+                part.slurs.append(new_sl)
+                existing_slur_keys.add(key)
+
+        new_dynamics = [DynamicMark.from_dict(dm) for dm in (p_patch.get("dynamics") or [])]
+        if new_dynamics:
+            dyn_replace_ms = (
+                {dm.measure for dm in new_dynamics}
+                if (p_patch.get("replace_dynamics") or replace_all_markings)
+                else patched_measure_nums
+            )
+            if dyn_replace_ms:
+                part.dynamics = [d for d in part.dynamics if d.measure not in dyn_replace_ms]
+            part.dynamics.extend(new_dynamics)
+
+        new_hairpins = [HairpinSpan.from_dict(hp) for hp in (p_patch.get("hairpins") or [])]
+        if new_hairpins:
+            hp_replace_ms = (
+                {h.start_measure for h in new_hairpins} | {h.end_measure for h in new_hairpins}
+                if (p_patch.get("replace_hairpins") or replace_all_markings)
+                else patched_measure_nums
+            )
+            if hp_replace_ms:
+                part.hairpins = [
+                    h for h in part.hairpins
+                    if h.start_measure not in hp_replace_ms and h.end_measure not in hp_replace_ms
+                ]
+            part.hairpins.extend(new_hairpins)
+
+        new_expressions = [ExpressionMark.from_dict(ex) for ex in (p_patch.get("expressions") or [])]
+        if new_expressions:
+            ex_replace_ms = (
+                {e.measure for e in new_expressions}
+                if (p_patch.get("replace_expressions") or replace_all_markings)
+                else patched_measure_nums
+            )
+            if ex_replace_ms:
+                part.expressions = [e for e in part.expressions if e.measure not in ex_replace_ms]
+            part.expressions.extend(new_expressions)
 
     return score

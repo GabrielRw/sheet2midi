@@ -17,13 +17,18 @@ from .ingest.omr import apply_vision_patch, detect_available_backends, run_omr
 from .ingest.pdf_render import crop_system_strips, render_pdf_pages
 from .ingest.trompetbox import import_charlier_js, import_clarke_json
 from .ingest.vision_mistral import DEFAULT_MISTRAL_VISION_MODEL, repair_score_with_mistral
+from .ingest.vision_repair import (
+    DEFAULT_GEMINI_VISION_MODEL,
+    infer_system_measure_ranges,
+    repair_score_with_vision,
+)
 from .midi.smf import inspect_midi, verify_midi, write_midi
 from .profiles import PROFILES
 from .realize.performance import realize_score
 from .schema import ScoreIR
 from .train.dataset import build_dataset_from_manifest, generate_synthetic_human_dataset
 from .train.finetune_timestral import evaluate_checkpoint, finetune_timestral
-from .verify.audit_render import export_mei, export_musicxml
+from .verify.audit_render import build_visual_diff_strip, export_mei, export_musicxml, render_audit_svg
 from .verify.backtest import (
     backtest_score,
     run_trompetbox_backtest,
@@ -197,17 +202,70 @@ def _collect_image_paths(inputs: list[str]) -> list[Path]:
     return paths
 
 
+def _parse_measure_range(raw: str | None) -> tuple[int, int] | None:
+    if not raw:
+        return None
+    parts = raw.split(":", 1)
+    if len(parts) != 2:
+        raise ValueError(f"Invalid --measure-range {raw!r}. Expected START:END (e.g. 58:67).")
+    lo, hi = int(parts[0].strip()), int(parts[1].strip())
+    if lo <= 0 or hi < lo:
+        raise ValueError(f"Invalid --measure-range {raw!r}. Require 1 <= START <= END.")
+    return (lo, hi)
+
+
 def _cmd_repair(args: argparse.Namespace) -> int:
     score = _load_any_score(Path(args.score))
     images = _collect_image_paths(args.images)
-    repaired, summary = repair_score_with_mistral(
-        score,
-        images,
-        model=args.model,
-        api_key=args.api_key,
-        max_passes=args.max_passes,
-        strips_per_call=args.strips_per_call,
-    )
+    explicit_range = _parse_measure_range(args.measure_range)
+    measure_ranges = [explicit_range] * len(images) if explicit_range else None
+
+    diff_images: list[Path] | None = None
+    if args.visual_diff:
+        diff_dir = Path(args.output).parent / ".visual_diff"
+        diff_dir.mkdir(parents=True, exist_ok=True)
+        ranges = measure_ranges or infer_system_measure_ranges(score, len(images))
+        built: list[Path] = []
+        for idx, img in enumerate(images):
+            m_range = ranges[idx] if idx < len(ranges) else None
+            sub_dir = diff_dir / f"strip_{idx + 1:02d}"
+            export_mei(score, sub_dir / "draft.mei", measure_range=m_range)
+            try:
+                svgs = render_audit_svg(score, sub_dir)
+                draft_render = svgs[0] if svgs else None
+                if draft_render and draft_render.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                    lbl = f"mm. {m_range[0]}-{m_range[1]}" if m_range else ""
+                    built.append(build_visual_diff_strip(img, draft_render, diff_dir / f"diff_{idx + 1:02d}.png", label=lbl))
+            except RuntimeError:
+                pass
+        if built and len(built) == len(images):
+            diff_images = built
+
+    provider = args.provider or "mistral"
+    if provider == "mistral" and not diff_images and explicit_range is None and not args.audit_warnings:
+        repaired, summary = repair_score_with_mistral(
+            score,
+            images,
+            model=args.model or DEFAULT_MISTRAL_VISION_MODEL,
+            api_key=args.api_key,
+            measure_ranges=measure_ranges,
+            audit_warnings=bool(args.audit_warnings),
+            max_passes=args.max_passes,
+            strips_per_call=args.strips_per_call,
+        )
+    else:
+        repaired, summary = repair_score_with_vision(
+            score,
+            images,
+            provider=provider,
+            model=args.model,
+            api_key=args.api_key,
+            measure_ranges=measure_ranges,
+            visual_diff_images=diff_images,
+            audit_warnings=bool(args.audit_warnings),
+            max_passes=args.max_passes,
+            strips_per_call=args.strips_per_call,
+        )
     out_path = repaired.save_json(args.output)
     if args.save_patch:
         patch_path = Path(args.save_patch)
@@ -333,6 +391,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     has_torch = importlib.util.find_spec("torch") is not None
     has_timestral = importlib.util.find_spec("timestral") is not None
     mistral_key_set = bool(os.environ.get("MISTRAL_API_KEY"))
+    gemini_key_set = bool(os.environ.get("GEMINI_API_KEY"))
     tools = {
         "pdftoppm": shutil.which("pdftoppm") is not None,
         "homr": "homr" in omr_backends,
@@ -355,7 +414,10 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         },
         "cli_tools": tools,
         "mistral_api_key_set": mistral_key_set,
+        "gemini_api_key_set": gemini_key_set,
+        "vision_providers": ["mistral", "gemini"],
         "mistral_vision_ready": mistral_key_set,
+        "gemini_vision_ready": gemini_key_set,
         "timestral_ready": has_timestral and has_torch,
         "pdf_render_ready": has_pypdfium2 or tools["pdftoppm"],
         "svg_audit_ready": has_verovio_py or tools["verovio_cli"] or tools["musescore"],
@@ -619,12 +681,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_patch.add_argument("-o", "--output", required=True, help="Output ScoreIR JSON path.")
     p_patch.set_defaults(func=_cmd_patch)
 
-    p_rep = sub.add_parser("repair", help="Audit and patch a draft ScoreIR using Pixtral / Mistral Vision.")
+    p_rep = sub.add_parser("repair", help="Audit and patch a draft ScoreIR using Gemini or Pixtral Vision.")
     p_rep.add_argument("score", help="Input ScoreIR JSON or MusicXML/MXL file.")
     p_rep.add_argument("--images", nargs="+", required=True, help="One or more page/strip image paths or directories.")
     p_rep.add_argument("-o", "--output", required=True, help="Output repaired ScoreIR JSON path.")
-    p_rep.add_argument("--model", default=DEFAULT_MISTRAL_VISION_MODEL, help="Mistral Vision model name.")
-    p_rep.add_argument("--api-key", default=None, help="Optional Mistral API key (defaults to MISTRAL_API_KEY env).")
+    p_rep.add_argument("--provider", default="mistral", choices=("auto", "mistral", "gemini"), help="Vision provider (auto, mistral, gemini).")
+    p_rep.add_argument("--model", default=None, help=f"Vision model name (defaults: {DEFAULT_MISTRAL_VISION_MODEL} or {DEFAULT_GEMINI_VISION_MODEL}).")
+    p_rep.add_argument("--api-key", default=None, help="Optional API key (defaults to provider env var).")
+    p_rep.add_argument("--measure-range", default=None, help="Optional explicit measure range START:END (e.g. 58:67).")
+    p_rep.add_argument("--audit-warnings", action="store_true", help="Continue auditing measures flagged by validator warnings even when BEAT_SUM passes.")
+    p_rep.add_argument("--visual-diff", action="store_true", help="Export draft MEI/SVG and build stacked original vs draft comparison strips when possible.")
     p_rep.add_argument("--save-patch", default=None, help="Optional path to save merged patch JSON.")
     p_rep.add_argument("--max-passes", type=int, default=2, help="Maximum Vision repair passes (default 2).")
     p_rep.add_argument("--strips-per-call", type=int, default=4, help="Images sent per Vision API call (default 4).")

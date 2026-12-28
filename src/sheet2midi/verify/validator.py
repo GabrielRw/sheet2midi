@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -53,6 +54,20 @@ class ValidationReport:
         }
 
 
+_MEASURE_LOC_RE = re.compile(r":m(\d+)(?:$|:)")
+_CORE_DYNAMICS = frozenset({"ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"})
+
+
+def flagged_measures_from_report(report: ValidationReport) -> set[int]:
+    """Extract unique 1-based measure numbers referenced by any error or warning."""
+    flagged: set[int] = set()
+    for issue in report.issues:
+        m = _MEASURE_LOC_RE.search(issue.location or "")
+        if m:
+            flagged.add(int(m.group(1)))
+    return flagged
+
+
 def _check_tolerance(actual: Fraction, expected: Fraction, tol: Fraction = Fraction(1, 32)) -> bool:
     return abs(actual - expected) <= tol
 
@@ -84,6 +99,7 @@ def validate_score(score: ScoreIR) -> ValidationReport:
         # Track open tie_start pitches per (voice, staff)
         open_ties: dict[tuple[str, int], set[int]] = {}
         prev_mono_pitch: dict[tuple[str, int], int] = {}
+        mono_history: dict[tuple[str, int], list[tuple[int, str]]] = {}
         seen_voltas: list[int] = []
         order_counter = 0
 
@@ -169,6 +185,36 @@ def validate_score(score: ScoreIR) -> ValidationReport:
                                     )
                                 )
                         prev_mono_pitch[vs] = cur_midi
+                        hist = mono_history.setdefault(vs, [])
+                        hist.append((cur_midi, loc_e))
+                        if len(hist) >= 3:
+                            p_prev, _ = hist[-3]
+                            p_cur, cur_loc = hist[-2]
+                            p_next, _ = hist[-1]
+                            if (
+                                abs(p_cur - p_prev) >= 11
+                                and abs(p_next - p_cur) >= 11
+                                and (p_cur - p_prev) * (p_next - p_cur) < 0
+                                and abs(p_next - p_prev) <= 7
+                            ):
+                                issues.append(
+                                    ValidationIssue(
+                                        "warning",
+                                        "OCTAVE_OUTLIER",
+                                        f"Isolated octave outlier MIDI {p_cur} between {p_prev} and {p_next}.",
+                                        cur_loc,
+                                    )
+                                )
+
+                    if ev.breath_after and (ev.tie_start or any(p.tie_start for p in ev.pitches)):
+                        issues.append(
+                            ValidationIssue(
+                                "warning",
+                                "BREATH_MID_TIE",
+                                "Breath mark placed inside an active tie_start.",
+                                loc_e,
+                            )
+                        )
 
             if fp_parts:
                 fp_key = tuple(fp_parts)
@@ -207,6 +253,28 @@ def validate_score(score: ScoreIR) -> ValidationReport:
                             loc_m,
                         )
                     )
+
+            # Flag triplet-inflation signature: >=10 fast notes ending with 0.5 + 0.75 in 4/4
+            if active_ts.numerator == 4 and active_ts.denominator == 4:
+                for vs, ev_list in voice_events.items():
+                    ordered = sorted(ev_list, key=lambda e: e.onset)
+                    fast_count = sum(1 for e in ordered if not e.is_rest and e.duration <= Fraction(3, 8))
+                    if fast_count >= 10 and len(ordered) >= 2:
+                        e_prev, e_last = ordered[-2], ordered[-1]
+                        if (
+                            not e_prev.is_rest
+                            and not e_last.is_rest
+                            and e_prev.duration == Fraction(1, 2)
+                            and e_last.duration == Fraction(3, 4)
+                        ):
+                            issues.append(
+                                ValidationIssue(
+                                    "warning",
+                                    "SUSPICIOUS_ASYMMETRIC_BAR_END",
+                                    f"Bar with {fast_count} fast notes ends on 1/2 + 3/4 (1.25 beats); possible OMR triplet inflation.",
+                                    loc_m,
+                                )
+                            )
 
             # Check tie chains inside and across measures per (voice, staff)
             for vs, ev_list in voice_events.items():
@@ -270,7 +338,15 @@ def validate_score(score: ScoreIR) -> ValidationReport:
                     )
                 )
 
-        # Dynamic anchor bounds
+        # Dynamic anchor bounds and offbeat placement heuristic
+        events_by_m: dict[int, list] = {m.number: sorted(m.events, key=lambda e: e.onset) for m in part.measures}
+        active_ts_by_m: dict[int, TimeSignature] = {}
+        cur_ts = TimeSignature(4, 4)
+        for m in part.measures:
+            if m.time_signature is not None:
+                cur_ts = m.time_signature
+            active_ts_by_m[m.number] = cur_ts
+
         for dm in part.dynamics:
             if dm.measure not in valid_measure_nums:
                 issues.append(
@@ -280,6 +356,20 @@ def validate_score(score: ScoreIR) -> ValidationReport:
                 issues.append(
                     ValidationIssue("warning", "DYN_ONSET", f"Dynamic {dm.mark!r} onset {dm.onset} out of measure bounds.", f"{part.id}:m{dm.measure}")
                 )
+            elif dm.mark.lower() in _CORE_DYNAMICS:
+                mts = active_ts_by_m.get(dm.measure, TimeSignature(4, 4))
+                if mts.numerator == 4 and mts.denominator == 4 and dm.onset.denominator >= 2:
+                    m_evs = events_by_m.get(dm.measure, [])
+                    prev_evs = [e for e in m_evs if e.onset < dm.onset]
+                    if prev_evs and prev_evs[-1].duration <= Fraction(1, 2):
+                        issues.append(
+                            ValidationIssue(
+                                "warning",
+                                "SUSPICIOUS_OFFBEAT_DYNAMIC",
+                                f"Dynamic {dm.mark!r} sits on fractional beat onset {dm.onset} in 4/4 after a short note.",
+                                f"{part.id}:m{dm.measure}",
+                            )
+                        )
 
         # Hairpin anchor bounds
         for hp in part.hairpins:

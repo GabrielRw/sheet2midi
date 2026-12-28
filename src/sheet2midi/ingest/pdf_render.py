@@ -58,10 +58,73 @@ def render_pdf_pages(
                     rendered.append(p)
         return rendered
 
+    swift = shutil.which("swift")
+    if swift:
+        pages_csv = ",".join(str(p) for p in pages) if pages else ""
+        scale = dpi / 72.0
+        swift_code = (
+            "import Foundation\nimport PDFKit\nimport AppKit\n"
+            f"let url = URL(fileURLWithPath: {str(src)!r})\n"
+            f"let outDir = URL(fileURLWithPath: {str(out)!r})\n"
+            "guard let doc = PDFDocument(url: url) else { exit(2) }\n"
+            f"let wanted = Set({pages_csv!r}.split(separator: \",\").compactMap {{ Int($0) }})\n"
+            f"let scale: CGFloat = {scale:.6f}\n"
+            "for idx in 0..<doc.pageCount {\n"
+            "  let pn = idx + 1\n"
+            "  if !wanted.isEmpty && !wanted.contains(pn) { continue }\n"
+            "  guard let page = doc.page(at: idx) else { continue }\n"
+            "  let rect = page.bounds(for: .mediaBox)\n"
+            "  let w = max(1, Int(ceil(rect.width * scale)))\n"
+            "  let h = max(1, Int(ceil(rect.height * scale)))\n"
+            "  guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { continue }\n"
+            "  NSGraphicsContext.saveGraphicsState()\n"
+            "  if let ctx = NSGraphicsContext(bitmapImageRep: rep) {\n"
+            "    NSGraphicsContext.current = ctx\n"
+            "    NSColor.white.setFill()\n"
+            "    NSRect(x: 0, y: 0, width: w, height: h).fill()\n"
+            "    let cg = ctx.cgContext\n"
+            "    cg.scaleBy(x: scale, y: scale)\n"
+            "    page.draw(with: .mediaBox, to: cg)\n"
+            "  }\n"
+            "  NSGraphicsContext.restoreGraphicsState()\n"
+            "  if let data = rep.representation(using: .png, properties: [:]) {\n"
+            "    let dest = outDir.appendingPathComponent(String(format: \"page-%03d.png\", pn))\n"
+            "    try? data.write(to: dest)\n"
+            "  }\n"
+            "}\n"
+        )
+        res = subprocess.run([swift, "-e", swift_code], capture_output=True, text=True)
+        if res.returncode == 0:
+            found = sorted(out.glob("page-*.png"))
+            if found:
+                return found
+
     raise RuntimeError(
         "No PDF renderer available. Install the optional pdf extra "
         "(uv pip install -e '.[pdf]') or install poppler (brew install poppler)."
     )
+
+
+def preprocess_scan_image(
+    image_path: Union[str, Path],
+    out_path: Union[str, Path],
+    autocontrast_cutoff: int = 2,
+) -> Path:
+    """Enhance faint staff lines, beams, and dots on a scan PNG before OMR."""
+    try:
+        from PIL import Image, ImageFilter, ImageOps  # type: ignore
+    except ImportError as exc:
+        raise RuntimeError(
+            "Pillow is required to preprocess scan images. Install with: uv pip install -e '.[pdf]'"
+        ) from exc
+
+    img = Image.open(image_path).convert("L")
+    img = ImageOps.autocontrast(img, cutoff=max(0, min(10, int(autocontrast_cutoff))))
+    img = img.filter(ImageFilter.UnsharpMask(radius=1.2, percent=110, threshold=8))
+    dest = Path(out_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    img.save(dest)
+    return dest
 
 
 def crop_system_strips(

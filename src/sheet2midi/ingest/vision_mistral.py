@@ -306,6 +306,8 @@ def repair_score_with_mistral(
     model: str = DEFAULT_MISTRAL_VISION_MODEL,
     api_key: str | None = None,
     base_url: str = MISTRAL_CHAT_URL,
+    measure_ranges: list[tuple[int, int]] | None = None,
+    audit_warnings: bool = False,
     max_passes: int = 2,
     strips_per_call: int = 4,
     temperature: float = 0.0,
@@ -327,6 +329,11 @@ def repair_score_with_mistral(
         pass_patches: list[dict[str, Any]] = []
         for idx in range(0, len(image_paths), chunk_size):
             batch = image_paths[idx:idx + chunk_size]
+            m_range: tuple[int, int] | None = None
+            if measure_ranges:
+                br = measure_ranges[idx:idx + chunk_size]
+                if br:
+                    m_range = (br[0][0], br[-1][1])
             images_processed += len(batch)
             patch = request_mistral_vision_patch(
                 batch,
@@ -334,6 +341,7 @@ def repair_score_with_mistral(
                 model=model,
                 api_key=api_key,
                 base_url=base_url,
+                measure_range=m_range,
                 temperature=temperature,
                 timeout=timeout,
                 transport=transport,
@@ -344,7 +352,9 @@ def repair_score_with_mistral(
                 apply_vision_patch(score, patch)
 
         cur_report = validate_score(score)
-        if all(_patch_is_empty(p) for p in pass_patches) or cur_report.ok:
+        if all(_patch_is_empty(p) for p in pass_patches):
+            break
+        if cur_report.ok and not (audit_warnings and cur_report.warnings):
             break
 
     after_report = validate_score(score)
