@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import math
 import random
 from dataclasses import dataclass, field
@@ -54,6 +55,16 @@ V2_CHANNEL_BOUNDS: tuple[tuple[float, float], ...] = (
     (-1.5, 1.5),
     (-0.30, 0.30),
     (-1.5, 1.5),
+    (-0.08, 0.08),
+    (0.0, 1.0),
+)
+V4_CHANNEL_SCALES: tuple[float, ...] = (0.20, 0.05, 1.0, 0.35, 1.0, 0.04, 0.50)
+V4_CHANNEL_BOUNDS: tuple[tuple[float, float], ...] = (
+    (-0.30, 0.30),
+    (-0.06, 0.06),
+    (-2.5, 2.5),
+    (-0.60, 0.45),
+    (-2.5, 2.5),
     (-0.08, 0.08),
     (0.0, 1.0),
 )
@@ -226,6 +237,7 @@ class ExpressiveCurvePlan:
     cc64_pedal_curve: list[float] = field(default_factory=list)
     piano_v2: bool = False
     hand_asynchrony_scale: float = 1.0
+    piano_touch_v4: bool = False
     _cumulative_rubato_q: list[float] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -269,7 +281,12 @@ class ExpressiveCurvePlan:
         return int(round(self._interp(self.cc_offsets, q)))
 
     def articulation_scale_at(self, q: Fraction) -> float:
-        lo, hi = (0.72, 1.18) if self.piano_v2 else (0.75, 1.15)
+        if self.piano_touch_v4:
+            lo, hi = (0.52, 1.45)
+        elif self.piano_v2:
+            lo, hi = (0.72, 1.18)
+        else:
+            lo, hi = (0.75, 1.15)
         return _clamp(self._interp(self.articulation_scales, q), lo, hi)
 
     def hand_asynchrony_ticks_at(self, q: Fraction, ppq: int) -> int:
@@ -289,13 +306,17 @@ class ExpressiveCurvePlan:
             return []
         vals = self.log_ioi_ratios
         n = len(vals)
-        # Apply a wide Gaussian phrase smoother (radius 4 eighth notes, sigma 2.0) to eliminate beat jitter
-        smoothed = _gaussian_smooth_1d(vals, radius=4, sigma=2.0)
-        mean_lr = sum(smoothed) / n
-        if self.piano_v2:
-            lo_m, hi_m = (0.78, 1.22)
+        if self.piano_touch_v4:
+            smoothed = _gaussian_smooth_1d(vals, radius=3, sigma=1.5)
+            lo_m, hi_m = (0.72, 1.28)
         else:
-            lo_m, hi_m = (0.88, 1.12) if self.rubato_scale <= 1.35 else (0.82, 1.18)
+            # Apply a wide Gaussian phrase smoother (radius 4 eighth notes, sigma 2.0) to eliminate beat jitter
+            smoothed = _gaussian_smooth_1d(vals, radius=4, sigma=2.0)
+            if self.piano_v2:
+                lo_m, hi_m = (0.78, 1.22)
+            else:
+                lo_m, hi_m = (0.88, 1.12) if self.rubato_scale <= 1.35 else (0.82, 1.18)
+        mean_lr = sum(smoothed) / n
         out: list[tuple[Fraction, float]] = []
         for i, lr in enumerate(smoothed):
             mult = max(lo_m, min(hi_m, math.exp(-(lr - mean_lr) * self.rubato_scale)))
@@ -983,6 +1004,68 @@ def _forecast_window(
     return mid, low, high
 
 
+def load_touch_prior(model_id: str) -> dict[str, Any] | None:
+    """Load empirical per specialist keystroke prior from touch_prior.json when available."""
+    p = Path(model_id)
+    if not p.is_dir():
+        return None
+    prior_path = p / "touch_prior.json"
+    if not prior_path.is_file():
+        return None
+    try:
+        return json.loads(prior_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def build_touch_v4_seed(
+    cov_cont: list[list[float]],
+    total_len: int,
+    prior: dict[str, Any] | None = None,
+    genre: str | None = None,
+) -> list[list[float]]:
+    """Build a 7 channel opening context seed from a specialist's empirical touch prior."""
+    p = prior or {}
+    g_key = genre.strip().lower() if genre is not None else ""
+    mel_mean = float(p.get("mel_mean", 0.35 if g_key != "impressionist" else 0.05))
+    mel_std = float(p.get("mel_std", 0.75 if g_key == "baroque" else 1.10))
+    acc_mean = float(p.get("acc_mean", -0.25 if g_key != "impressionist" else 0.02))
+    acc_std = float(p.get("acc_std", 0.65 if g_key == "baroque" else 0.90))
+    art_mean = float(p.get("art_mean", -0.15 if g_key == "baroque" else -0.28))
+    art_std = float(p.get("art_std", 0.25))
+    ioi_std = float(p.get("ioi_std", 0.06 if g_key == "baroque" else 0.11))
+    downbeat_bias = float(p.get("downbeat_vel_bias", 0.16 if g_key == "baroque" else -0.05))
+    cc64_mean = float(p.get("cc64_mean", 0.20 if g_key == "baroque" else 0.68))
+
+    pitch_norm = cov_cont[0]
+    phrase_pos = cov_cont[4]
+    slur_arch = cov_cont[6]
+    metrical_weight = cov_cont[7]
+    harm_tension = cov_cont[10]
+    harm_chg = cov_cont[16] if len(cov_cont) > 16 else [0.0] * total_len
+
+    ioi_seed: list[float] = []
+    micro_seed: list[float] = []
+    mel_seed: list[float] = []
+    art_seed: list[float] = []
+    acc_seed: list[float] = []
+    async_seed: list[float] = []
+    ped_seed: list[float] = []
+    for i in range(total_len):
+        p_arch = math.sin(math.pi * _clamp(phrase_pos[i], 0.0, 1.0))
+        mw = metrical_weight[i] - 0.5
+        sl = slur_arch[i] - 0.5
+        pn = pitch_norm[i]
+        ioi_seed.append(_clamp(ioi_std * (0.65 * (0.5 - p_arch) + 0.35 * harm_tension[i] - 0.25 * mw), -0.30, 0.30))
+        micro_seed.append(_clamp(0.01 * (0.5 - slur_arch[i]) - 0.008 * mw, -0.06, 0.06))
+        mel_seed.append(_clamp(mel_mean + mel_std * (0.45 * sl + 0.35 * pn) + downbeat_bias * mw, -2.5, 2.5))
+        acc_seed.append(_clamp(acc_mean + acc_std * (0.35 * sl + 0.25 * pn) + 0.5 * downbeat_bias * mw, -2.5, 2.5))
+        art_seed.append(_clamp(art_mean + art_std * (0.45 * sl - 0.30 * mw), -0.60, 0.45))
+        async_seed.append(0.0)
+        ped_seed.append(_clamp(0.08 if harm_chg[i] > 0.55 else cc64_mean, 0.0, 0.96))
+    return [ioi_seed, micro_seed, mel_seed, art_seed, acc_seed, async_seed, ped_seed]
+
+
 def generate_timestral_curves(
     play_notes: list[PlayNote],
     slur_spans: list[tuple[Fraction, Fraction]],
@@ -1016,9 +1099,16 @@ def generate_timestral_curves(
     phrase_intensity: float = 0.0,
     hand_asynchrony_scale: float = 1.0,
     genre: str | None = None,
+    piano_touch_v4: bool = False,
+    touch_prior: dict[str, Any] | None = None,
 ) -> ExpressiveCurvePlan:
     """Generate bounded 5 or 7 channel expressive curves using rolling phrase windows."""
     model_id = resolve_timestral_model_id(model_name)
+    touch_v4 = bool(piano_touch_v4)
+    if touch_v4:
+        piano_v2 = True
+        if step_quarters >= Fraction(1, 2):
+            step_quarters = Fraction(1, 4)
     clamped_strength = _clamp(float(strength), 0.0, 1.5)
     clamped_q = _clamp(float(quantile), 0.01, 0.99)
     anchor = _clamp(float(context_anchor), 0.0, 1.0)
@@ -1030,8 +1120,8 @@ def generate_timestral_curves(
     p_intensity = _clamp(float(phrase_intensity), 0.0, 1.5)
     rng = random.Random(seed)
     n_ch = 7 if piano_v2 else 5
-    active_bounds = V2_CHANNEL_BOUNDS if piano_v2 else CHANNEL_BOUNDS
-    active_scales = V2_CHANNEL_SCALES if piano_v2 else CHANNEL_SCALES
+    active_bounds = V4_CHANNEL_BOUNDS if touch_v4 else (V2_CHANNEL_BOUNDS if piano_v2 else CHANNEL_BOUNDS)
+    active_scales = V4_CHANNEL_SCALES if touch_v4 else (V2_CHANNEL_SCALES if piano_v2 else CHANNEL_SCALES)
     ar_rho = (0.72, 0.35, 0.68, 0.40, 0.75, 0.50, 0.0) if piano_v2 else (0.72, 0.35, 0.68, 0.40, 0.75)
     ar_state = [0.0] * n_ch
     max_timing_q = (
@@ -1084,7 +1174,11 @@ def generate_timestral_curves(
             step_quarters=step_quarters,
         )
     total_len = len(cov_cont[0])
-    if piano_v2 and window_context == 48 and window_horizon == 24:
+    if touch_v4 and window_context == 48 and window_horizon == 24:
+        w_ctx_max = 128
+        w_hor_max = 32
+        w_stride_max = 16 if window_stride == 12 else max(1, min(32, int(window_stride)))
+    elif piano_v2 and window_context == 48 and window_horizon == 24:
         w_ctx_max = 96
         w_hor_max = 32
         w_stride_max = 16 if window_stride == 12 else max(1, min(32, int(window_stride)))
@@ -1095,6 +1189,8 @@ def generate_timestral_curves(
 
     if init_context is not None:
         init_ctx = min(w_ctx_max, max(4, min(int(init_context), max(4, total_len // 2))))
+    elif touch_v4:
+        init_ctx = min(32, max(12, total_len // 4)) if total_len >= 16 else min(w_ctx_max, max(4, total_len // 2))
     elif piano_v2:
         init_ctx = min(32, max(8, total_len // 3)) if total_len >= 12 else min(w_ctx_max, max(4, total_len // 2))
     else:
@@ -1102,7 +1198,10 @@ def generate_timestral_curves(
 
     # Precompute full score expressive prior so rolling windows never collapse into damped self feedback
     active_genre = genre.strip().lower() if genre is not None else None
-    if piano_v2:
+    if touch_v4:
+        resolved_prior = touch_prior if touch_prior is not None else load_touch_prior(model_id)
+        full_seed = build_touch_v4_seed(cov_cont, total_len, prior=resolved_prior, genre=active_genre)
+    elif piano_v2:
         base_seed = build_expressive_seed(cov_cont[:14], total_len, style_id=style_id, genre=active_genre)
         if active_genre == "baroque":
             acc_seed = [_clamp(0.68 * base_seed[2][i] + 0.14 * cov_cont[7][i], -1.5, 1.5) for i in range(total_len)]
@@ -1280,7 +1379,18 @@ def generate_timestral_curves(
             break
         pos += min(w_stride_max, pred_len)
 
-    if piano_v2:
+    if touch_v4:
+        # Preserve razor sharp note level keystroke velocity and finger articulation without blurring
+        smoothed = [
+            _smooth_series(running[0][:total_len]),
+            _smooth_series(running[1][:total_len]),
+            list(running[2][:total_len]),
+            list(running[3][:total_len]),
+            list(running[4][:total_len]),
+            _smooth_series(running[5][:total_len]),
+        ]
+        raw_ch6 = list(running[6][:total_len])
+    elif piano_v2:
         smoothed = [_smooth_series(ch[:total_len]) for ch in running[:6]]
         raw_ch6 = list(running[6][:total_len])
     else:
@@ -1304,7 +1414,23 @@ def generate_timestral_curves(
             enhanced_micro.append(_clamp(val, -max_timing_q, max_timing_q))
         smoothed[1] = enhanced_micro
 
-    if piano_v2:
+    if touch_v4:
+        ioi_cap = 0.30 * max(1.0, min(1.25, clamped_strength))
+        log_ioi = [_clamp(v * clamped_strength, -ioi_cap, ioi_cap) for v in smoothed[0]]
+        micro_off = [_clamp(v * clamped_strength, -0.06, 0.06) for v in smoothed[1]]
+        vel_off = [_clamp(v * 14.0 * clamped_strength, -36.0, 36.0) for v in smoothed[2]]
+        art_scales = [_clamp(math.exp(v * clamped_strength), 0.52, 1.45) for v in smoothed[3]]
+        accomp_vel_off = [_clamp(v * 14.0 * clamped_strength, -36.0, 36.0) for v in smoothed[4]]
+        async_off = [_clamp(v * clamped_strength, -0.08, 0.08) for v in smoothed[5]]
+        harm_chg = cov_cont[16]
+        cc64_curve = []
+        for i, v in enumerate(raw_ch6):
+            p = _clamp(v, 0.0, 0.96)
+            if harm_chg[i] > 0.55 and p < 0.65:
+                p = min(p, 0.14)
+            cc64_curve.append(p)
+        cc_off = [_clamp(v * 14.0 * clamped_strength, -28.0, 28.0) for v in smoothed[2]]
+    elif piano_v2:
         ioi_cap = 0.24 * max(1.0, min(1.3, clamped_strength))
         log_ioi = [_clamp(v * clamped_strength, -ioi_cap, ioi_cap) for v in smoothed[0]]
         micro_off = [_clamp(v * clamped_strength, -0.06, 0.06) for v in smoothed[1]]
@@ -1382,4 +1508,5 @@ def generate_timestral_curves(
         cc64_pedal_curve=cc64_curve,
         piano_v2=piano_v2,
         hand_asynchrony_scale=hand_asynchrony_scale,
+        piano_touch_v4=touch_v4,
     )

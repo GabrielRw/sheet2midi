@@ -309,6 +309,7 @@ def finetune_timestral(
     context_noise: float = 0.03,
     context_zero_prob: float = 0.0,
     freeze_early_blocks: int = 0,
+    channel_scales: tuple[float, ...] | None = None,
     warmup_epochs: int = 1,
     patience: int = 4,
     max_grad_norm: float = 1.0,
@@ -379,6 +380,7 @@ def finetune_timestral(
                     tgt,
                     q_levels,
                     smooth_weight=smooth_weight,
+                    channel_scales=channel_scales,
                     std_weight=std_weight,
                     slope_weight=slope_weight,
                 )
@@ -428,6 +430,7 @@ def finetune_timestral(
                 tgt,
                 q_levels,
                 smooth_weight=smooth_weight,
+                channel_scales=channel_scales,
                 std_weight=std_weight,
                 slope_weight=slope_weight,
             )

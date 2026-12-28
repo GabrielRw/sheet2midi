@@ -291,7 +291,12 @@ def _realize_part(
                 (part.staves >= 2 and pn.staff == 1 and pn.pitch.midi == p_group[-1])
                 or (part.staves < 2 and pn.pitch.midi == p_group[-1])
             )
-            if curve_plan.dual_voice_velocity and profile.supports_pedal:
+            if curve_plan.piano_touch_v4 and profile.supports_pedal:
+                if is_melody_voice:
+                    vel_delta += curve_plan.velocity_delta_at(onset_q)
+                else:
+                    vel_delta += curve_plan.accomp_velocity_delta_at(onset_q)
+            elif curve_plan.dual_voice_velocity and profile.supports_pedal:
                 if is_melody_voice:
                     vel_delta += round(1.15 * curve_plan.velocity_delta_at(onset_q))
                 else:
@@ -302,15 +307,20 @@ def _realize_part(
             else:
                 vel_delta += curve_plan.velocity_delta_at(onset_q)
         if profile.supports_pedal and n_voices >= 2:
-            chord_cushion = max(0, (n_voices - 2) * 3)
-            if pn.pitch.midi == p_group[-1]:
-                vel_delta += 4 if (part.staves >= 2 and pn.staff == 1) else 3
-            elif n_voices >= 3 and pn.pitch.midi == p_group[0]:
-                vel_delta -= 5 + chord_cushion
-            elif n_voices >= 3:
-                vel_delta -= 8 + chord_cushion
+            if curve_plan is not None and curve_plan.piano_touch_v4:
+                # Let the V4 model own two hand voicing directly; keep only a light inner chord cushion
+                if n_voices >= 3 and pn.pitch.midi != p_group[-1] and pn.pitch.midi != p_group[0]:
+                    vel_delta -= 3
             else:
-                vel_delta -= 7 if pn.staff >= 2 else 6
+                chord_cushion = max(0, (n_voices - 2) * 3)
+                if pn.pitch.midi == p_group[-1]:
+                    vel_delta += 4 if (part.staves >= 2 and pn.staff == 1) else 3
+                elif n_voices >= 3 and pn.pitch.midi == p_group[0]:
+                    vel_delta -= 5 + chord_cushion
+                elif n_voices >= 3:
+                    vel_delta -= 8 + chord_cushion
+                else:
+                    vel_delta -= 7 if pn.staff >= 2 else 6
 
         # Optional keyswitch before note onset
         if profile.keyswitches:
@@ -406,10 +416,20 @@ def _realize_part(
                 note_len = raw_len + max(0, profile.legato_overlap_ticks // 2)
             else:
                 note_len = max(12, round(raw_len * (1.0 if is_ornamented else gate)))
-                if curve_plan is not None and not is_ornamented and not pn.slurred_to_next:
-                    note_len = max(12, round(note_len * curve_plan.articulation_scale_at(onset_q)))
+                if curve_plan is not None and not is_ornamented:
+                    if curve_plan.piano_touch_v4 and profile.supports_pedal:
+                        a_sc = curve_plan.articulation_scale_at(onset_q)
+                        if pn.slurred_to_next:
+                            a_sc = max(0.65, min(1.35, a_sc))
+                        note_len = max(12, round(note_len * a_sc))
+                    elif not pn.slurred_to_next:
+                        note_len = max(12, round(note_len * curve_plan.articulation_scale_at(onset_q)))
                 if pn.slurred_to_next and o_idx == len(orn_events) - 1 and not pn.breath_after:
-                    note_len = max(note_len, raw_len + profile.legato_overlap_ticks)
+                    if curve_plan is not None and curve_plan.piano_touch_v4 and profile.supports_pedal:
+                        # Allow learned articulation release length to breathe even inside slurred phrases
+                        note_len = max(12, note_len)
+                    else:
+                        note_len = max(note_len, raw_len + profile.legato_overlap_ticks)
             t_off = t_on + note_len
 
             vel = base_vel + vel_delta
@@ -542,6 +562,7 @@ def realize_score(
     curve_hand_asynchrony: float = 1.0,
     curve_use_learned_pedal: bool = False,
     curve_genre: str | None = None,
+    curve_piano_touch_v4: bool = False,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
     if not score.parts:
@@ -641,6 +662,7 @@ def realize_score(
                 phrase_intensity=curve_phrase_intensity,
                 hand_asynchrony_scale=curve_hand_asynchrony,
                 genre=curve_genre,
+                piano_touch_v4=curve_piano_touch_v4,
             )
             if idx == 0 and curve_plan.use_tempo_rubato:
                 tempo_map.apply_rubato_curve(curve_plan.tempo_rubato_multipliers())

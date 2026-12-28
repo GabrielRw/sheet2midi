@@ -33,11 +33,13 @@ from sheet2midi.realize.timestral_curves import (
     GENRE_NAMES,
     V2_CHANNEL_SCALES,
     V2_TARGET_CHANNEL_NAMES,
+    V4_CHANNEL_SCALES,
     encode_genre_binary_channels,
     extract_score_covariates,
     extract_v2_covariates,
     generate_timestral_curves,
     load_timestral_forecaster,
+    load_touch_prior,
     resolve_timestral_model_id,
 )
 from sheet2midi.train.finetune_timestral import _forward_batch, musical_pinball_smoothness_loss
@@ -729,6 +731,81 @@ class TestMistralAndTimestral(unittest.TestCase):
         r = captured["rows"]
         self.assertTrue(bool((r[:6] == 0.0).all().item()))
         self.assertTrue(bool((r[6] == 0.5).all().item()))
+
+    def test_piano_touch_v4_fine_grid_voicing_authority_and_prior(self) -> None:
+        self.assertEqual(len(V4_CHANNEL_SCALES), 7)
+
+        class _ConstV4Forecaster:
+            def __init__(self, mel_v: float, acc_v: float, art_v: float) -> None:
+                self.vals = [0.0, 0.0, mel_v, art_v, acc_v, 0.0, 0.5]
+
+            def forecast(self, context, prediction_length=16, known_covariates=None, **kwargs):
+                arr = [[v] * prediction_length for v in self.vals]
+                return _FakeForecast({0.1: arr, 0.5: arr, 0.9: arr})
+
+        score = _make_piano_two_staff_score()
+        # Blended Impressionist mock (mel~0.0, acc~0.0, legato art +0.15)
+        perf_blend = realize_score(
+            score,
+            ppq=960,
+            default_bpm=100.0,
+            curve_model="timestral-5m",
+            curve_strength=1.0,
+            curve_init_context=8,
+            curve_forecaster=_ConstV4Forecaster(0.0, 0.0, 0.15),
+            curve_piano_touch_v4=True,
+            curve_use_learned_pedal=False,
+        )
+        # Bright Huang style mock (mel=+0.9, acc=-0.5, crisp art -0.45)
+        perf_bright = realize_score(
+            score,
+            ppq=960,
+            default_bpm=100.0,
+            curve_model="timestral-5m",
+            curve_strength=1.0,
+            curve_init_context=8,
+            curve_forecaster=_ConstV4Forecaster(0.9, -0.5, -0.45),
+            curve_piano_touch_v4=True,
+            curve_use_learned_pedal=False,
+        )
+        for p in (perf_blend, perf_bright):
+            self.assertEqual(verify_midi(parse_midi(write_midi(p))), [])
+
+        def _stats(perf):
+            rh = [n for n in perf.tracks[0].notes if n.tick_on >= 7500 and n.pitch >= 60]
+            lh = [n for n in perf.tracks[0].notes if n.tick_on >= 7500 and n.pitch < 60]
+            gap = (sum(n.velocity for n in rh) / len(rh)) - (sum(n.velocity for n in lh) / len(lh))
+            dur = sum(n.tick_off - n.tick_on for n in rh) / len(rh)
+            return gap, dur
+
+        gap_b, dur_b = _stats(perf_blend)
+        gap_h, dur_h = _stats(perf_bright)
+        # Direct voicing authority yields dramatically wider melody vs accomp gap and shorter release
+        self.assertGreater(gap_h - gap_b, 12.0)
+        self.assertLess(dur_h, dur_b * 0.72)
+
+        # Verify touch_prior.json loading from checkpoint folder
+        with tempfile.TemporaryDirectory() as tmp:
+            prior_file = Path(tmp) / "touch_prior.json"
+            prior_file.write_text(json.dumps({"mel_mean": 0.42, "art_mean": -0.31}), encoding="utf-8")
+            loaded = load_touch_prior(tmp)
+            self.assertIsNotNone(loaded)
+            self.assertAlmostEqual(loaded["mel_mean"], 0.42)
+            self.assertAlmostEqual(loaded["art_mean"], -0.31)
+
+        # Confirm fine 16th note grid (Fraction(1, 4))
+        part = score.parts[0]
+        unrolled = unroll_part_measures(part.measures)
+        pns, sps = build_play_notes(part, unrolled)
+        plan = generate_timestral_curves(
+            pns,
+            sps,
+            DynamicCurvePlanner(part, unrolled),
+            Fraction(16),
+            forecaster=_ConstV4Forecaster(0.2, -0.2, -0.1),
+            piano_touch_v4=True,
+        )
+        self.assertEqual(plan.step_quarters, Fraction(1, 4))
 
     def test_cli_doctor_and_repair_missing_key(self) -> None:
         buf = io.StringIO()
