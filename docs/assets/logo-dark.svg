@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 112" width="560" height="112" role="img" aria-label="sheet2midi">
+  <defs>
+    <linearGradient id="accentD" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(18, 16)">
+    <rect x="0" y="0" width="80" height="80" rx="18" fill="#27272a" stroke="#3f3f46" stroke-width="1.5"/>
+    <g stroke="#71717a" stroke-width="1.6">
+      <line x1="12" y1="24" x2="68" y2="24"/>
+      <line x1="12" y1="34" x2="68" y2="34"/>
+      <line x1="12" y1="44" x2="68" y2="44"/>
+      <line x1="12" y1="54" x2="68" y2="54"/>
+    </g>
+    <ellipse cx="25" cy="49" rx="6.2" ry="4.4" transform="rotate(-18 25 49)" fill="#fafafa"/>
+    <line x1="30.5" y1="47" x2="30.5" y2="20" stroke="#fafafa" stroke-width="2.4" stroke-linecap="round"/>
+    <rect x="38" y="30" width="14" height="5.5" rx="2.75" fill="#fde047"/>
+    <rect x="44" y="40" width="22" height="5.5" rx="2.75" fill="#fbbf24"/>
+    <rect x="39" y="50" width="18" height="5.5" rx="2.75" fill="#f59e0b"/>
+  </g>
+  <text x="118" y="69" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="52" font-weight="800" letter-spacing="-1.6" fill="#fafafa">sheet<tspan fill="url(#accentD)">2</tspan>midi</text>
+  <text x="120" y="92" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="500" letter-spacing="0.4" fill="#a1a1aa">PDF &amp; MusicXML to Expressive MIDI &amp; Verovio MEI</text>
+</svg>

@@ -44,19 +44,44 @@ class HomrBackend(OMRBackend):
     def is_available(self) -> bool:
         return shutil.which("homr") is not None
 
-    def recognize(self, image_paths: list[Path], out_dir: Path) -> Path:
+    def recognize_pages(self, image_paths: list[Path], out_dir: Path) -> list[Path]:
         exe = shutil.which("homr")
         if not exe:
             raise RuntimeError(
                 "homr is not installed. Install with: uv pip install -e '.[omr]'"
             )
         out_dir.mkdir(parents=True, exist_ok=True)
-        for img in image_paths:
+        collected: list[Path] = []
+        for idx, img in enumerate(image_paths, start=1):
             subprocess.run([exe, str(img)], cwd=str(out_dir), check=True)
-        candidates = sorted(list(out_dir.glob("*.musicxml")) + list(out_dir.glob("*.mxl")) + list(out_dir.glob("*.xml")))
-        if not candidates:
+            # homr writes <stem>.musicxml next to the input image (not cwd)
+            found = None
+            for cand in (
+                img.with_suffix(".musicxml"),
+                img.with_suffix(".xml"),
+                out_dir / f"{img.stem}.musicxml",
+                out_dir / f"{img.stem}.xml",
+            ):
+                if cand.exists():
+                    found = cand
+                    break
+            if found is not None:
+                dest = out_dir / f"page-{idx:04d}_{img.stem}{found.suffix}"
+                if found.resolve() != dest.resolve():
+                    shutil.copy2(found, dest)
+                collected.append(dest)
+        if not collected:
+            collected = sorted(
+                list(out_dir.glob("*.musicxml"))
+                + list(out_dir.glob("*.mxl"))
+                + list(out_dir.glob("*.xml"))
+            )
+        if not collected:
             raise RuntimeError(f"homr completed without producing MusicXML in {out_dir}")
-        return candidates[0]
+        return collected
+
+    def recognize(self, image_paths: list[Path], out_dir: Path) -> Path:
+        return self.recognize_pages(image_paths, out_dir)[0]
 
 
 class AudiverisBackend(OMRBackend):
@@ -131,9 +156,53 @@ def run_omr(
         if not chosen.is_available():
             raise RuntimeError(f"Requested OMR backend {backend!r} is not installed.")
 
-    xml_path = chosen.recognize(images, work / "xml")
-    score = load_musicxml(xml_path)
-    score.source = {"format": "omr", "backend": chosen.name, "input": str(src), "musicxml": str(xml_path)}
+    if hasattr(chosen, "recognize_pages"):
+        xml_paths = chosen.recognize_pages(images, work / "xml")
+    else:
+        xml_paths = [chosen.recognize(images, work / "xml")]
+
+    score = load_musicxml(xml_paths[0])
+    if len(xml_paths) > 1 and score.parts:
+        base_part = score.parts[0]
+        offset = max((m.number for m in base_part.measures), default=0)
+        for page_idx, xp in enumerate(xml_paths[1:], start=2):
+            page_score = load_musicxml(xp)
+            if not page_score.parts:
+                continue
+            p = page_score.parts[0]
+            id_map: dict[str, str] = {}
+            for m in p.measures:
+                m.number += offset
+                for ev in m.events:
+                    new_id = f"p{page_idx}_{ev.id}"
+                    id_map[ev.id] = new_id
+                    ev.id = new_id
+                base_part.measures.append(m)
+            for s in p.slurs:
+                s.start_event_id = id_map.get(s.start_event_id, s.start_event_id)
+                s.end_event_id = id_map.get(s.end_event_id, s.end_event_id)
+                base_part.slurs.append(s)
+            for d in p.dynamics:
+                d.measure += offset
+                base_part.dynamics.append(d)
+            for h in p.hairpins:
+                h.start_measure += offset
+                h.end_measure += offset
+                base_part.hairpins.append(h)
+            for ex in p.expressions:
+                ex.measure += offset
+                base_part.expressions.append(ex)
+            for tm in page_score.tempo_marks:
+                tm.measure += offset
+                score.tempo_marks.append(tm)
+            offset = max((m.number for m in base_part.measures), default=offset)
+
+    score.source = {
+        "format": "omr",
+        "backend": chosen.name,
+        "input": str(src),
+        "musicxml": str(xml_paths[0]) if len(xml_paths) == 1 else [str(x) for x in xml_paths],
+    }
     return score
 
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sheet2midi"
-version = "0.4.5"
+version = "0.5.0"
 description = "Convert sheet music (PDF, images, MusicXML, and MXL) into expressive SMF Type 1 MIDI."
 readme = "README.md"
 license = {text = "MIT"}
@@ -13,11 +13,11 @@ dependencies = []
 
 [project.optional-dependencies]
 pdf = ["pypdfium2>=4.30", "pillow>=10.0"]
-omr = ["homr>=0.3"]
+omr = ["homr>=0.3", "onnxruntime>=1.18"]
 render = ["verovio>=4.3"]
 timestral = ["numpy>=1.24", "torch>=2.4", "timestral @ git+https://github.com/mistralai/timestral.git"]
 dev = ["pytest>=8.0"]
-all = ["pypdfium2>=4.30", "pillow>=10.0", "homr>=0.3", "verovio>=4.3"]
+all = ["pypdfium2>=4.30", "pillow>=10.0", "homr>=0.3", "onnxruntime>=1.18", "verovio>=4.3"]
 
 [project.scripts]
 sheet2midi = "sheet2midi.cli:main"

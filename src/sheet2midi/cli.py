@@ -23,7 +23,7 @@ from .realize.performance import realize_score
 from .schema import ScoreIR
 from .train.dataset import build_dataset_from_manifest, generate_synthetic_human_dataset
 from .train.finetune_timestral import evaluate_checkpoint, finetune_timestral
-from .verify.audit_render import export_musicxml
+from .verify.audit_render import export_mei, export_musicxml
 from .verify.backtest import (
     backtest_score,
     run_trompetbox_backtest,
@@ -410,6 +410,13 @@ def _cmd_export_xml(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_export_mei(args: argparse.Namespace) -> int:
+    score = _load_any_score(Path(args.input))
+    out_path = export_mei(score, args.output)
+    print(f"Exported MEI 5 to {out_path}")
+    return 0
+
+
 def _cmd_batch(args: argparse.Namespace) -> int:
     in_dir = Path(args.input_dir)
     if not in_dir.is_dir():
@@ -650,6 +657,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_xml.add_argument("input", help="Input ScoreIR JSON or MusicXML/MXL file.")
     p_xml.add_argument("-o", "--output", required=True, help="Output .musicxml file path.")
     p_xml.set_defaults(func=_cmd_export_xml)
+
+    p_mei = sub.add_parser("export-mei", help="Export ScoreIR JSON or MusicXML to Verovio-ready MEI 5 XML.")
+    p_mei.add_argument("input", help="Input ScoreIR JSON or MusicXML/MXL file.")
+    p_mei.add_argument("-o", "--output", required=True, help="Output .mei file path.")
+    p_mei.set_defaults(func=_cmd_export_mei)
 
     p_batch = sub.add_parser("batch", help="Convert all matching scores in a directory to MIDI.")
     p_batch.add_argument("input_dir", help="Input directory containing score files.")

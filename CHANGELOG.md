@@ -2,6 +2,20 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.5.0 (2026-12-28)
+
+### Added
+
+* Verovio ready MEI 5 exporter (`export_mei()` and `sheet2midi export-mei`) with stable `xml:id` note and measure anchors, `tstamp` breath marks placed after notes, slurs, dynamics, articulations, ornaments, and fermatas.
+* Redesigned README with light/dark SVG wordmarks, a live Verovio Bravura engraved preview, collapsible onboarding guides, and quick CLI reference.
+
+### Fixed
+
+* `HomrBackend.recognize_pages()` now collects `.musicxml` outputs written beside input PNGs and merges multi page PDFs into a single continuous `ScoreIR`.
+* Added `onnxruntime>=1.18` to `[omr]` and `[all]` extras in `pyproject.toml`.
+* `export_musicxml()` now emits `<dot/>` on dotted durations, `<breath-mark/>` on `breath_after`, and `<fermata/>` on rests.
+* `render_audit_svg()` now renders via MEI 5 and Verovio with Bravura SMuFL font and readable print scale (`scale=48`).
+
 ## 0.4.5 (2026-12-27)
 
 ### Fixed
