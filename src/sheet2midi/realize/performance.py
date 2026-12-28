@@ -448,7 +448,7 @@ def _realize_part(
         for note in ordered:
             merged = False
             for prev in reversed(deduped):
-                if note.tick_on - prev.tick_on > 4:
+                if note.tick_on - prev.tick_on > 24:
                     break
                 if prev.pitch == note.pitch and prev.channel == note.channel:
                     prev.tick_off = max(prev.tick_off, note.tick_off)
