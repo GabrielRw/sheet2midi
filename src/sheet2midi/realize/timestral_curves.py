@@ -1214,7 +1214,13 @@ def generate_timestral_curves(
         art_scales = [_clamp(1.0 + v * clamped_strength, 0.72, 1.18) for v in smoothed[3]]
         accomp_vel_off = [_clamp(v * 14.0 * clamped_strength, -22.0, 22.0) for v in smoothed[4]]
         async_off = [_clamp(v * clamped_strength, -0.08, 0.08) for v in smoothed[5]]
-        cc64_curve = [_clamp(v, 0.0, 1.0) for v in raw_ch6]
+        harm_chg = cov_cont[16]
+        cc64_curve = []
+        for i, v in enumerate(raw_ch6):
+            p = _clamp(0.52 + 1.45 * (v - 0.50), 0.0, 0.96)
+            if harm_chg[i] > 0.55 and p < 0.62:
+                p = min(p, 0.22)
+            cc64_curve.append(p)
         cc_off = [_clamp(v * 16.0 * clamped_strength, -22.0, 22.0) for v in smoothed[2]]
     else:
         ioi_cap = 0.16 * max(1.0, min(1.35, clamped_strength))
