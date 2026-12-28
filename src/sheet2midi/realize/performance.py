@@ -327,10 +327,17 @@ def _realize_part(
                     last_keyswitch = ks_pitch
 
         # Expand grace notes
-        grace_evs, main_onset_q, main_dur_q = expand_graces(onset_q, dur_q, pn.graces)
+        grace_evs, main_onset_q, main_dur_q = expand_graces(
+            onset_q,
+            dur_q,
+            pn.graces,
+            principal_midi=pn.pitch.midi,
+            pre_beat_acciaccatura=profile.supports_pedal,
+        )
+        g_shift = curve_plan.timing_tick_delta_at(onset_q, ppq) if curve_plan is not None else 0
         for g_midi, g_on, g_dur, g_scale in grace_evs:
-            t_on = _q_to_tick(g_on, ppq)
-            t_off = max(t_on + 12, _q_to_tick(g_on + g_dur, ppq))
+            t_on = max(0, _q_to_tick(g_on, ppq) + g_shift)
+            t_off = max(t_on + 12, _q_to_tick(g_on + g_dur, ppq) + g_shift)
             vel = _clamp_vel(round(base_vel * g_scale))
             track.notes.append(
                 RealizedNote(tick_on=t_on, tick_off=t_off, channel=channel, pitch=_clamp_midi(g_midi + transpose), velocity=vel)
@@ -419,12 +426,13 @@ def _realize_part(
             if curve_plan is not None and not is_ornamented:
                 c_shift = curve_plan.timing_tick_delta_at(o_on, ppq)
                 if curve_plan.piano_v2 and profile.supports_pedal:
-                    a_ticks = curve_plan.hand_asynchrony_ticks_at(o_on, ppq)
-                    scale = 0.5 if len(p_group) >= 2 else 0.25
-                    if is_melody_voice:
-                        c_shift += round(scale * a_ticks)
-                    else:
-                        c_shift -= round(scale * a_ticks)
+                    if curve_plan.hand_asynchrony_scale > 0.0:
+                        a_ticks = max(0, curve_plan.hand_asynchrony_ticks_at(o_on, ppq))
+                        scale = 0.5 if len(p_group) >= 2 else 0.25
+                        if is_melody_voice:
+                            c_shift += round(scale * a_ticks)
+                        else:
+                            c_shift -= round(scale * a_ticks)
                     t_on = max(0, t_on + c_shift)
                     t_off = max(t_on + 16, t_off + c_shift)
                 else:

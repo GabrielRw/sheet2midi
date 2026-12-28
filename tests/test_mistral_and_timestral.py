@@ -559,6 +559,55 @@ class TestMistralAndTimestral(unittest.TestCase):
         self.assertTrue(any(0 < v < 127 for v in cc64_vals))
         self.assertEqual(cc64_vals[-1], 0)
 
+    def test_piano_grace_dedup_prebeat_and_zero_async_chords(self) -> None:
+        from sheet2midi.realize.ornaments import expand_graces
+        from sheet2midi.schema import GraceNote
+
+        # Tied same pitch grace note (Bb2 -> F3 -> F3) drops duplicate F3 and puts Bb2 pre beat
+        g_evs, main_on, main_dur = expand_graces(
+            Fraction(6),
+            Fraction(3),
+            [GraceNote([Pitch.from_midi(46)], slash=True), GraceNote([Pitch.from_midi(53)], slash=True)],
+            principal_midi=53,
+            pre_beat_acciaccatura=True,
+        )
+        self.assertEqual(len(g_evs), 1)
+        self.assertEqual(g_evs[0][0], 46)
+        self.assertLess(g_evs[0][1], Fraction(6))
+        self.assertEqual(main_on, Fraction(6))
+        self.assertEqual(main_dur, Fraction(3))
+
+        # Single same pitch grace note (C5 -> C5) emits no duplicate strike
+        g_evs2, main_on2, main_dur2 = expand_graces(
+            Fraction(31),
+            Fraction(2),
+            [GraceNote([Pitch.from_midi(72)], slash=True)],
+            principal_midi=72,
+            pre_beat_acciaccatura=True,
+        )
+        self.assertEqual(g_evs2, [])
+        self.assertEqual(main_on2, Fraction(31))
+        self.assertEqual(main_dur2, Fraction(2))
+
+        # curve_hand_asynchrony=0.0 keeps simultaneous chord tones locked identically together
+        score = _make_piano_two_staff_score()
+        v2_perf = realize_score(
+            score,
+            ppq=960,
+            default_bpm=100.0,
+            curve_model="timestral-5m",
+            curve_strength=1.0,
+            curve_init_context=4,
+            curve_forecaster=_FakeV2Forecaster(),
+            curve_piano_v2=True,
+            curve_hand_asynchrony=0.0,
+            curve_use_learned_pedal=True,
+        )
+        rh = sorted([n for n in v2_perf.tracks[0].notes if n.tick_on >= 7500 and n.pitch >= 60], key=lambda n: n.tick_on)
+        lh = sorted([n for n in v2_perf.tracks[0].notes if n.tick_on >= 7500 and n.pitch < 60], key=lambda n: n.tick_on)
+        for rh_n, lh_n in zip(rh, lh):
+            self.assertEqual(rh_n.tick_on, lh_n.tick_on)
+
     def test_cli_doctor_and_repair_missing_key(self) -> None:
         buf = io.StringIO()
         with redirect_stdout(buf):

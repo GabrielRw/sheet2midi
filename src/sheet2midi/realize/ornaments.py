@@ -39,6 +39,8 @@ def expand_graces(
     onset: Fraction,
     duration: Fraction,
     graces: list[GraceNote],
+    principal_midi: int | None = None,
+    pre_beat_acciaccatura: bool = False,
 ) -> tuple[list[tuple[int, Fraction, Fraction, float]], Fraction, Fraction]:
     """Expand grace notes before a principal note.
 
@@ -63,9 +65,14 @@ def expand_graces(
             for p in g.pitches:
                 events.append((p.midi, cur, each, 1.05))
             cur += each
+        if principal_midi is not None and events:
+            last_on = events[-1][1]
+            events = [ev for ev in events if not (ev[1] == last_on and ev[0] == principal_midi)]
+            if not events:
+                return [], onset, duration
         return events, onset + take, max(Fraction(1, 32), duration - take)
 
-    # Acciaccatura: quick crushed note(s) borrowing slightly from onset
+    # Acciaccatura: quick crushed note(s)
     max_take = min(duration / Fraction(3), Fraction(1, 4))
     each = min(Fraction(1, 16), max_take / Fraction(len(graces)))
     if each <= 0:
@@ -76,6 +83,26 @@ def expand_graces(
             events.append((p.midi, cur, each, 0.85))
         cur += each
         total_grace_dur += each
+
+    if principal_midi is not None and events:
+        last_on = events[-1][1]
+        events = [ev for ev in events if not (ev[1] == last_on and ev[0] == principal_midi)]
+        if not events:
+            return [], onset, duration
+
+    if pre_beat_acciaccatura and events:
+        distinct_onsets = sorted({ev[1] for ev in events})
+        step = Fraction(1, 24)
+        n_slots = len(distinct_onsets)
+        if onset >= step * n_slots:
+            pickup_start = onset - step * n_slots
+            onset_map = {old_on: pickup_start + step * idx for idx, old_on in enumerate(distinct_onsets)}
+            pre_events = [
+                (midi, onset_map[old_on], min(step, max(Fraction(1, 48), onset - onset_map[old_on])), scale)
+                for midi, old_on, _dur, scale in events
+            ]
+            return pre_events, onset, duration
+
     return events, onset + total_grace_dur, max(Fraction(1, 32), duration - total_grace_dur)
 
 
