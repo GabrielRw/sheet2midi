@@ -28,11 +28,16 @@ from sheet2midi.realize.dynamics import DynamicCurvePlanner
 from sheet2midi.realize.performance import realize_score
 from sheet2midi.realize.timeline import build_play_notes, unroll_part_measures
 from sheet2midi.realize.timestral_curves import (
+    DEFAULT_STYLE_PROFILE,
+    V2_CHANNEL_SCALES,
+    V2_TARGET_CHANNEL_NAMES,
     extract_score_covariates,
+    extract_v2_covariates,
     generate_timestral_curves,
     load_timestral_forecaster,
     resolve_timestral_model_id,
 )
+from sheet2midi.train.finetune_timestral import musical_pinball_smoothness_loss
 from sheet2midi.schema import Measure, NoteEvent, Part, Pitch, ScoreIR, SlurSpan, TimeSignature
 from sheet2midi.verify.validator import validate_score
 
@@ -113,6 +118,47 @@ class _FakeDualVoiceForecaster:
         ch4 = [-0.8] * prediction_length
         med = [zeros, zeros, ch2, zeros, ch4]
         return _FakeForecast({0.1: med, 0.5: med, 0.9: med})
+
+
+class _FakeV2Forecast:
+    quantile_levels = (0.1, 0.2, 0.5, 0.8, 0.9)
+
+    def __init__(self, values_by_q: dict[float, list[list[float]]]) -> None:
+        self._values = values_by_q
+
+    @property
+    def median(self) -> list[list[float]]:
+        return self._values[0.5]
+
+    def quantile(self, q: float) -> list[list[float]]:
+        if q not in self.quantile_levels:
+            raise ValueError(f"Unsupported quantile level {q}")
+        return self._values[q]
+
+
+class _FakeV2Forecaster:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def forecast(self, context, prediction_length: int, known_covariates=None, clip_nonnegative: bool = True):
+        self.calls.append(
+            {
+                "prediction_length": prediction_length,
+                "known_shape": len(known_covariates[0]) if known_covariates is not None else 0,
+                "context_channels": len(context[0]) if context is not None else 0,
+            }
+        )
+        ch0 = [0.15 * math.sin(i * 0.4) for i in range(prediction_length)]
+        ch1 = [0.0] * prediction_length
+        ch2 = [0.85] * prediction_length
+        ch3 = [0.05] * prediction_length
+        ch4 = [-0.85] * prediction_length
+        ch5 = [0.04] * prediction_length
+        ch6 = [0.25 + 0.5 * (0.5 + 0.5 * math.sin(i * 0.7)) for i in range(prediction_length)]
+        med = [ch0, ch1, ch2, ch3, ch4, ch5, ch6]
+        low = [[v - 0.1 for v in row] for row in med]
+        high = [[v + 0.1 for v in row] for row in med]
+        return _FakeV2Forecast({0.1: low, 0.2: low, 0.5: med, 0.8: high, 0.9: high})
 
 
 def _make_piano_two_staff_score() -> ScoreIR:
@@ -386,6 +432,132 @@ class TestMistralAndTimestral(unittest.TestCase):
             self.assertGreater(leg, b)
         for b, leg in zip(base_v["lh"], legacy_v["lh"]):
             self.assertGreater(leg, b)
+
+    def test_extract_v2_covariates_shape_chord_spike_and_style_profile(self) -> None:
+        score = ScoreIR(
+            title="Chord Change V2",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Piano",
+                    instrument="piano",
+                    staves=2,
+                    measures=[
+                        Measure(
+                            number=1,
+                            time_signature=TimeSignature(4, 4),
+                            events=[
+                                NoteEvent("c1", "1", 1, Fraction(0), Fraction(2), [Pitch.from_name("C4"), Pitch.from_name("E4"), Pitch.from_name("G4")]),
+                                NoteEvent("f1", "1", 1, Fraction(2), Fraction(2), [Pitch.from_name("F#4"), Pitch.from_name("A#4"), Pitch.from_name("C#5")]),
+                            ],
+                        ),
+                        Measure(
+                            number=2,
+                            events=[
+                                NoteEvent("f2", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("F#4"), Pitch.from_name("A#4"), Pitch.from_name("C#5")]),
+                            ],
+                        ),
+                    ],
+                )
+            ],
+        )
+        part = score.parts[0]
+        unrolled = unroll_part_measures(part.measures)
+        play_notes, slur_spans = build_play_notes(part, unrolled)
+        planner = DynamicCurvePlanner(part, unrolled)
+        profile = (1.2, 0.9, 0.5, 0.8)
+        cov_cont, cov_cat = extract_v2_covariates(
+            play_notes,
+            slur_spans,
+            planner,
+            100.0,
+            Fraction(8),
+            style_profile=profile,
+        )
+        self.assertEqual(len(cov_cont), 22)
+        self.assertEqual(len(cov_cat), 4)
+        self.assertEqual(len(set(len(c) for c in cov_cont)), 1)
+        for row in cov_cont:
+            self.assertTrue(all(math.isfinite(v) for v in row))
+        for ch_idx in (14, 15, 16, 17):
+            self.assertTrue(all(0.0 <= v <= 1.0 for v in cov_cont[ch_idx]))
+        # Harmonic change rate spikes cleanly at q=2.0 (index 4) and drops to zero inside sustained chord at q=6.0 (index 12)
+        self.assertGreater(cov_cont[16][4], 0.9)
+        self.assertLess(cov_cont[16][12], 0.1)
+        for offset, expected in enumerate(profile):
+            self.assertTrue(all(v == expected for v in cov_cont[18 + offset]))
+
+    def test_musical_pinball_smoothness_loss_v2_differentiable(self) -> None:
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("torch not installed")
+        self.assertEqual(len(V2_TARGET_CHANNEL_NAMES), 7)
+        self.assertEqual(len(V2_CHANNEL_SCALES), 7)
+        self.assertEqual(len(DEFAULT_STYLE_PROFILE), 4)
+        torch.manual_seed(7)
+        pred_q = torch.randn(2, 7, 12, 3, dtype=torch.float32, requires_grad=True)
+        target = torch.randn(2, 7, 12, dtype=torch.float32)
+        target[0, 3, 5] = float("nan")
+        target[1, 6, 0] = float("nan")
+        q_levels = (0.1, 0.5, 0.9)
+        base_loss = musical_pinball_smoothness_loss(
+            pred_q, target, q_levels, smooth_weight=0.2, std_weight=0.0, slope_weight=0.0
+        )
+        v2_loss = musical_pinball_smoothness_loss(
+            pred_q, target, q_levels, smooth_weight=0.2, std_weight=0.25, slope_weight=0.20
+        )
+        self.assertEqual(v2_loss.ndim, 0)
+        self.assertTrue(torch.isfinite(v2_loss).item())
+        self.assertGreater(v2_loss.item(), base_loss.item())
+        v2_loss.backward()
+        self.assertIsNotNone(pred_q.grad)
+        self.assertTrue(torch.isfinite(pred_q.grad).all().item())
+
+    def test_realize_score_piano_v2_dual_velocity_async_and_pedal(self) -> None:
+        score = _make_piano_two_staff_score()
+        base_perf = realize_score(score, ppq=960, default_bpm=100.0)
+        fake_v2 = _FakeV2Forecaster()
+        v2_perf = realize_score(
+            score,
+            ppq=960,
+            default_bpm=100.0,
+            curve_model="timestral-5m",
+            curve_strength=1.0,
+            curve_init_context=4,
+            curve_forecaster=fake_v2,
+            curve_piano_v2=True,
+            curve_use_learned_pedal=True,
+            curve_phrase_intensity=0.4,
+        )
+        v2_info = parse_midi(write_midi(v2_perf))
+        self.assertEqual(verify_midi(v2_info), [])
+        self.assertEqual(v2_info["unclosed_notes"], 0)
+        self.assertEqual(fake_v2.calls[0]["known_shape"], 22)
+        self.assertEqual(fake_v2.calls[0]["context_channels"], 7)
+
+        def _notes_after(perf, min_tick):
+            rh = [n for n in perf.tracks[0].notes if n.tick_on >= min_tick and n.pitch >= 60]
+            lh = [n for n in perf.tracks[0].notes if n.tick_on >= min_tick and n.pitch < 60]
+            return sorted(rh, key=lambda n: n.tick_on), sorted(lh, key=lambda n: n.tick_on)
+
+        base_rh, base_lh = _notes_after(base_perf, 7500)
+        v2_rh, v2_lh = _notes_after(v2_perf, 7500)
+        self.assertTrue(v2_rh and v2_lh)
+        self.assertEqual(len(v2_rh), len(v2_lh))
+        # Independent dual voice velocity raises melody and lowers accompaniment
+        for b, v in zip(base_rh, v2_rh):
+            self.assertGreater(v.velocity, b.velocity)
+        for b, v in zip(base_lh, v2_lh):
+            self.assertLess(v.velocity, b.velocity)
+        # Positive learned hand asynchrony separates RH onset after LH onset
+        for rh_n, lh_n in zip(v2_rh, v2_lh):
+            self.assertGreater(rh_n.tick_on, lh_n.tick_on)
+        # Continuous CC64 values include intermediate depths strictly between 0 and 127
+        cc64_vals = [cc.value for cc in v2_perf.tracks[0].ccs if cc.controller == 64]
+        self.assertTrue(cc64_vals)
+        self.assertTrue(any(0 < v < 127 for v in cc64_vals))
+        self.assertEqual(cc64_vals[-1], 0)
 
     def test_cli_doctor_and_repair_missing_key(self) -> None:
         buf = io.StringIO()

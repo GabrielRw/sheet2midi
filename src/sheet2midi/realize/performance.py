@@ -143,6 +143,8 @@ def _realize_part(
     channel: int,
     profile_overridden: bool = False,
     curve_plan: ExpressiveCurvePlan | None = None,
+    use_learned_pedal: bool = False,
+    total_quarters: Fraction | None = None,
 ) -> RealizedTrack:
     if profile_overridden:
         program = profile.gm_program
@@ -175,8 +177,32 @@ def _realize_part(
     for cc_num in profile.cc_dynamics:
         track.ccs.append(RealizedCC(tick=0, channel=channel, controller=cc_num, value=init_cc_val))
 
-    # Emit sustain pedal events (CC64) with uniform syncopated lag pedaling regardless of curve model
-    if profile.supports_pedal and part.pedals:
+    # Emit sustain pedal events (CC64) using learned continuous curve when enabled, else deterministic lag pedaling
+    if (
+        curve_plan is not None
+        and curve_plan.piano_v2
+        and use_learned_pedal
+        and curve_plan.cc64_pedal_curve
+        and profile.supports_pedal
+    ):
+        total_q = (
+            total_quarters
+            if total_quarters is not None
+            else max((pn.onset + pn.duration for pn in play_notes), default=Fraction(0))
+        )
+        pedal_step = Fraction(1, 4)
+        q_cur = Fraction(0)
+        last_cc64: int | None = None
+        while q_cur <= total_q:
+            val = curve_plan.cc64_value_at(q_cur)
+            if last_cc64 is None or abs(val - last_cc64) >= 4:
+                track.ccs.append(RealizedCC(tick=_q_to_tick(q_cur, ppq), channel=channel, controller=64, value=val))
+                last_cc64 = val
+            q_cur += pedal_step
+        end_tick = max(_q_to_tick(total_q, ppq), 1)
+        if last_cc64 != 0:
+            track.ccs.append(RealizedCC(tick=end_tick, channel=channel, controller=64, value=0))
+    elif profile.supports_pedal and part.pedals:
         m_starts: dict[int, list[Fraction]] = {}
         for um in unrolled:
             m_starts.setdefault(um.measure.number, []).append(um.global_start)
@@ -392,14 +418,24 @@ def _realize_part(
 
             if curve_plan is not None and not is_ornamented:
                 c_shift = curve_plan.timing_tick_delta_at(o_on, ppq)
-                if piano_human_active:
-                    p_group = onset_pitches.get(onset_q, [pn.pitch.midi])
-                    if len(p_group) >= 2:
-                        rank = p_group.index(pn.pitch.midi)
-                        roll_ticks = min(24, int(round(rank * 6 * max(0.4, curve_plan.strength))))
-                        c_shift += roll_ticks + rng.randint(-4, 4)
-                t_on = max(0, t_on + c_shift)
-                t_off = max(t_on + 16 if piano_human_active else t_on + 12, t_off + c_shift)
+                if curve_plan.piano_v2 and profile.supports_pedal:
+                    a_ticks = curve_plan.hand_asynchrony_ticks_at(o_on, ppq)
+                    scale = 0.5 if len(p_group) >= 2 else 0.25
+                    if is_melody_voice:
+                        c_shift += round(scale * a_ticks)
+                    else:
+                        c_shift -= round(scale * a_ticks)
+                    t_on = max(0, t_on + c_shift)
+                    t_off = max(t_on + 16, t_off + c_shift)
+                else:
+                    if piano_human_active:
+                        p_group = onset_pitches.get(onset_q, [pn.pitch.midi])
+                        if len(p_group) >= 2:
+                            rank = p_group.index(pn.pitch.midi)
+                            roll_ticks = min(24, int(round(rank * 6 * max(0.4, curve_plan.strength))))
+                            c_shift += roll_ticks + rng.randint(-4, 4)
+                    t_on = max(0, t_on + c_shift)
+                    t_off = max(t_on + 16 if piano_human_active else t_on + 12, t_off + c_shift)
 
             track.notes.append(
                 RealizedNote(
@@ -492,6 +528,11 @@ def realize_score(
     curve_init_context: int | None = None,
     curve_forecaster: Any = None,
     curve_dual_voice: bool = False,
+    curve_piano_v2: bool = False,
+    curve_style_profile: tuple[float, float, float, float] | None = None,
+    curve_phrase_intensity: float = 0.0,
+    curve_hand_asynchrony: float = 1.0,
+    curve_use_learned_pedal: bool = False,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
     if not score.parts:
@@ -586,6 +627,10 @@ def realize_score(
                 init_context=curve_init_context,
                 seed=seed + idx,
                 dual_voice_velocity=curve_dual_voice,
+                piano_v2=curve_piano_v2,
+                style_profile=curve_style_profile,
+                phrase_intensity=curve_phrase_intensity,
+                hand_asynchrony_scale=curve_hand_asynchrony,
             )
             if idx == 0 and curve_plan.use_tempo_rubato:
                 tempo_map.apply_rubato_curve(curve_plan.tempo_rubato_multipliers())
@@ -602,6 +647,8 @@ def realize_score(
             channel=channel,
             profile_overridden=profile_overridden,
             curve_plan=curve_plan,
+            use_learned_pedal=curve_use_learned_pedal,
+            total_quarters=tempo_map.total_quarters,
         )
         if track.notes:
             max_tick = max(max_tick, max(n.tick_off for n in track.notes))

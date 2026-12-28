@@ -10,7 +10,10 @@ from typing import Any, Union
 
 from ..realize.timestral_curves import (
     CHANNEL_SCALES,
+    DEFAULT_STYLE_PROFILE,
     TARGET_CHANNEL_NAMES,
+    V2_CHANNEL_SCALES,
+    V2_TARGET_CHANNEL_NAMES,
     load_timestral_forecaster,
     resolve_timestral_model_id,
 )
@@ -69,9 +72,11 @@ def musical_pinball_smoothness_loss(
     target: Any,
     quantile_levels: tuple[float, ...],
     smooth_weight: float = 0.2,
-    channel_scales: tuple[float, ...] | None = CHANNEL_SCALES,
+    channel_scales: tuple[float, ...] | None = None,
+    std_weight: float = 0.0,
+    slope_weight: float = 0.0,
 ) -> Any:
-    """Channel balanced masked multi quantile pinball loss plus smoothness L1 on rubato and CC11."""
+    """Channel balanced masked multi quantile pinball loss plus smoothness, std, and slope terms."""
     import torch as _torch  # type: ignore
 
     # pred_quantiles: (B, V, H, Q), target: (B, V, H)
@@ -80,9 +85,10 @@ def musical_pinball_smoothness_loss(
     q_levels = _torch.tensor(quantile_levels, dtype=pred_quantiles.dtype, device=pred_quantiles.device)
     err = safe_target - pred_quantiles
     n_ch = int(target.shape[1])
-    if channel_scales is not None and len(channel_scales) >= n_ch:
+    active_scales = channel_scales if channel_scales is not None else (V2_CHANNEL_SCALES if n_ch == 7 else CHANNEL_SCALES)
+    if len(active_scales) >= n_ch:
         scales = _torch.tensor(
-            [max(1e-4, float(s)) for s in channel_scales[:n_ch]],
+            [max(1e-4, float(s)) for s in active_scales[:n_ch]],
             dtype=pred_quantiles.dtype,
             device=pred_quantiles.device,
         )
@@ -92,25 +98,62 @@ def musical_pinball_smoothness_loss(
 
     pinball = _torch.maximum(q_levels * err, (q_levels - 1.0) * err)
     mask_q = valid.unsqueeze(-1).expand_as(pinball).to(pred_quantiles.dtype)
-    pinball_loss = (pinball * mask_q).sum() / mask_q.sum().clamp_min(1.0)
+    total_loss = (pinball * mask_q).sum() / mask_q.sum().clamp_min(1.0)
 
-    if smooth_weight <= 0.0 or target.shape[-1] < 2:
-        return pinball_loss
+    need_med = (
+        (smooth_weight > 0.0 and target.shape[-1] >= 2)
+        or (std_weight > 0.0 and target.shape[-1] >= 4)
+        or (slope_weight > 0.0 and target.shape[-1] >= 2)
+    )
+    if not need_med:
+        return total_loss
 
     med_idx = quantile_levels.index(0.5) if 0.5 in quantile_levels else len(quantile_levels) // 2
     med = pred_quantiles[..., med_idx]
-    # Smoothness on channel 0 (log_ioi_ratio) and channel 4 (cc11_envelope_residual)
-    smooth_ch = [c for c in (0, 4) if c < n_ch]
-    if not smooth_ch:
-        return pinball_loss
-    d_err = (med[:, smooth_ch, 1:] - med[:, smooth_ch, :-1]) - _torch.nan_to_num(
-        target[:, smooth_ch, 1:] - target[:, smooth_ch, :-1], nan=0.0
-    )
-    if scales is not None:
-        d_err = d_err / scales[smooth_ch].view(1, len(smooth_ch), 1)
-    d_mask = (valid[:, smooth_ch, 1:] & valid[:, smooth_ch, :-1]).to(pred_quantiles.dtype)
-    smooth_loss = (d_err.abs() * d_mask).sum() / d_mask.sum().clamp_min(1.0)
-    return pinball_loss + smooth_weight * smooth_loss
+    safe_tgt_3d = _torch.nan_to_num(target, nan=0.0)
+
+    if smooth_weight > 0.0 and target.shape[-1] >= 2:
+        smooth_ch = [c for c in ((0, 4, 6) if n_ch >= 7 else (0, 4)) if c < n_ch]
+        if smooth_ch:
+            d_err = (med[:, smooth_ch, 1:] - med[:, smooth_ch, :-1]) - _torch.nan_to_num(
+                target[:, smooth_ch, 1:] - target[:, smooth_ch, :-1], nan=0.0
+            )
+            if scales is not None:
+                d_err = d_err / scales[smooth_ch].view(1, len(smooth_ch), 1)
+            d_mask = (valid[:, smooth_ch, 1:] & valid[:, smooth_ch, :-1]).to(pred_quantiles.dtype)
+            smooth_loss = (d_err.abs() * d_mask).sum() / d_mask.sum().clamp_min(1.0)
+            total_loss = total_loss + smooth_weight * smooth_loss
+
+    if std_weight > 0.0 and target.shape[-1] >= 4:
+        cnt = valid.sum(dim=-1)
+        pair_mask = (cnt >= 4).to(pred_quantiles.dtype)
+        m_f = valid.to(pred_quantiles.dtype)
+        cnt_f = cnt.clamp_min(1).to(pred_quantiles.dtype)
+        pred_mean = (med * m_f).sum(dim=-1, keepdim=True) / cnt_f.unsqueeze(-1)
+        tgt_mean = (safe_tgt_3d * m_f).sum(dim=-1, keepdim=True) / cnt_f.unsqueeze(-1)
+        pred_var = (((med - pred_mean) ** 2) * m_f).sum(dim=-1) / cnt_f
+        tgt_var = (((safe_tgt_3d - tgt_mean) ** 2) * m_f).sum(dim=-1) / cnt_f
+        pred_std = _torch.sqrt(pred_var + 1e-12)
+        tgt_std = _torch.sqrt(tgt_var + 1e-12)
+        std_diff = (pred_std - tgt_std).abs()
+        if scales is not None:
+            std_diff = std_diff / scales.view(1, n_ch)
+        std_loss = (std_diff * pair_mask).sum() / pair_mask.sum().clamp_min(1.0)
+        total_loss = total_loss + std_weight * std_loss
+
+    if slope_weight > 0.0 and target.shape[-1] >= 2:
+        slope_ch = [c for c in (0, 2, 4, 5, 6) if c < n_ch]
+        if slope_ch:
+            s_err = (med[:, slope_ch, 1:] - med[:, slope_ch, :-1]) - _torch.nan_to_num(
+                target[:, slope_ch, 1:] - target[:, slope_ch, :-1], nan=0.0
+            )
+            if scales is not None:
+                s_err = s_err / scales[slope_ch].view(1, len(slope_ch), 1)
+            s_mask = (valid[:, slope_ch, 1:] & valid[:, slope_ch, :-1]).to(pred_quantiles.dtype)
+            slope_loss = (s_err.abs() * s_mask).sum() / s_mask.sum().clamp_min(1.0)
+            total_loss = total_loss + slope_weight * slope_loss
+
+    return total_loss
 
 
 def _forward_batch(
@@ -121,10 +164,17 @@ def _forward_batch(
     style_dropout: float = 0.0,
     context_noise: float = 0.0,
     rng: random.Random | None = None,
+    style_cov_dropout: float = 0.0,
 ) -> tuple[Any, Any]:
     ctx = _to_float_tensor(torch, [r["context"] for r in batch_rows], device)
     tgt = _to_float_tensor(torch, [r["target"] for r in batch_rows], device)
     known = _to_float_tensor(torch, [r["known_covariates"] for r in batch_rows], device)
+
+    if style_cov_dropout > 0.0 and rng is not None and known.shape[1] >= 22:
+        default_prof = torch.tensor(DEFAULT_STYLE_PROFILE, dtype=known.dtype, device=device).view(4, 1)
+        for bi in range(int(known.shape[0])):
+            if rng.random() < style_cov_dropout:
+                known[bi, 18:22, :] = default_prof
 
     cat_raw = [r["categorical_known_covariates"] for r in batch_rows]
     if style_dropout > 0.0 and rng is not None:
@@ -140,8 +190,9 @@ def _forward_batch(
     obs_mask = ~torch.isnan(ctx)
     if context_noise > 0.0:
         n_ch = int(ctx.shape[1])
+        base_scales = V2_CHANNEL_SCALES if n_ch == 7 else CHANNEL_SCALES
         noise_scales = torch.tensor(
-            [float(CHANNEL_SCALES[i]) * float(context_noise) if i < len(CHANNEL_SCALES) else float(context_noise) for i in range(n_ch)],
+            [float(base_scales[i]) * float(context_noise) if i < len(base_scales) else float(context_noise) for i in range(n_ch)],
             dtype=ctx.dtype,
             device=device,
         ).view(1, n_ch, 1)
@@ -243,7 +294,10 @@ def finetune_timestral(
     lr: float = 3e-4,
     weight_decay: float = 1e-2,
     smooth_weight: float = 0.2,
+    std_weight: float = 0.0,
+    slope_weight: float = 0.0,
     style_dropout: float = 0.15,
+    style_cov_dropout: float = 0.0,
     context_noise: float = 0.03,
     warmup_epochs: int = 1,
     patience: int = 4,
@@ -292,8 +346,17 @@ def finetune_timestral(
         losses: list[float] = []
         with torch.no_grad():
             for batch in iter_batches(val_rows, shuffle=False):
-                pred_q, tgt = _forward_batch(torch, forecaster, batch, resolved_device, style_dropout=0.0)
-                loss = musical_pinball_smoothness_loss(pred_q, tgt, q_levels, smooth_weight=smooth_weight)
+                pred_q, tgt = _forward_batch(
+                    torch, forecaster, batch, resolved_device, style_dropout=0.0, style_cov_dropout=0.0
+                )
+                loss = musical_pinball_smoothness_loss(
+                    pred_q,
+                    tgt,
+                    q_levels,
+                    smooth_weight=smooth_weight,
+                    std_weight=std_weight,
+                    slope_weight=slope_weight,
+                )
                 losses.append(float(loss.item()))
         return sum(losses) / max(1, len(losses))
 
@@ -332,8 +395,16 @@ def finetune_timestral(
                 style_dropout=style_dropout,
                 context_noise=context_noise,
                 rng=rng,
+                style_cov_dropout=style_cov_dropout,
             )
-            loss = musical_pinball_smoothness_loss(pred_q, tgt, q_levels, smooth_weight=smooth_weight)
+            loss = musical_pinball_smoothness_loss(
+                pred_q,
+                tgt,
+                q_levels,
+                smooth_weight=smooth_weight,
+                std_weight=std_weight,
+                slope_weight=slope_weight,
+            )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
             optimizer.step()
@@ -372,6 +443,9 @@ def finetune_timestral(
         "epochs_run": len(history),
         "best_epoch": best_epoch,
         "context_noise": context_noise,
+        "std_weight": std_weight,
+        "slope_weight": slope_weight,
+        "style_cov_dropout": style_cov_dropout,
         "warmup_epochs": warm_ep,
         "patience": patience,
         "train_windows": len(train_rows),
@@ -399,19 +473,37 @@ def _pearson(xs: list[float], ys: list[float]) -> float:
     return cov / math.sqrt(vx * vy)
 
 
-def _eval_one_model(model_id: str, val_rows: list[dict[str, Any]], device: str) -> dict[str, Any]:
+def _std(xs: list[float]) -> float:
+    n = len(xs)
+    if n < 2:
+        return 0.0
+    m = sum(xs) / n
+    return math.sqrt(sum((x - m) ** 2 for x in xs) / n)
+
+
+def _eval_one_model(
+    model_id: str,
+    val_rows: list[dict[str, Any]],
+    device: str,
+    channel_names: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
     np, torch, _, _ = _require_training_deps()
     forecaster = load_timestral_forecaster(model_id, device=device)
     q_levels = tuple(forecaster.quantile_levels)
     q10_level = min(q_levels, key=lambda lv: abs(lv - 0.1))
     q90_level = min(q_levels, key=lambda lv: abs(lv - 0.9))
 
+    is_v2 = bool(val_rows and len(val_rows[0]["target"]) == 7)
+    active_names = channel_names if channel_names is not None else (V2_TARGET_CHANNEL_NAMES if is_v2 else TARGET_CHANNEL_NAMES)
+    active_scales = V2_CHANNEL_SCALES if len(active_names) == 7 else CHANNEL_SCALES
+    unit_scales = tuple(1.0 for _ in range(len(active_names)))
+
     balanced_losses: list[float] = []
     raw_losses: list[float] = []
     cov_hits = 0
     cov_total = 0
-    ch_preds: list[list[float]] = [[] for _ in range(len(TARGET_CHANNEL_NAMES))]
-    ch_tgts: list[list[float]] = [[] for _ in range(len(TARGET_CHANNEL_NAMES))]
+    ch_preds: list[list[float]] = [[] for _ in range(len(active_names))]
+    ch_tgts: list[list[float]] = [[] for _ in range(len(active_names))]
 
     for row in val_rows:
         ctx = np.asarray([row["context"]], dtype=np.float32)
@@ -430,10 +522,10 @@ def _eval_one_model(model_id: str, val_rows: list[dict[str, Any]], device: str) 
         pred_q = fc.quantiles.detach().to(dtype=torch.float32)
         tgt_t = _to_float_tensor(torch, [tgt_raw], pred_q.device)
         bal_loss = musical_pinball_smoothness_loss(
-            pred_q, tgt_t, q_levels, smooth_weight=0.0, channel_scales=CHANNEL_SCALES
+            pred_q, tgt_t, q_levels, smooth_weight=0.0, channel_scales=active_scales
         )
         raw_loss = musical_pinball_smoothness_loss(
-            pred_q, tgt_t, q_levels, smooth_weight=0.0, channel_scales=None
+            pred_q, tgt_t, q_levels, smooth_weight=0.0, channel_scales=unit_scales
         )
         balanced_losses.append(float(bal_loss.item()))
         raw_losses.append(float(raw_loss.item()))
@@ -441,7 +533,7 @@ def _eval_one_model(model_id: str, val_rows: list[dict[str, Any]], device: str) 
         med = fc.median.detach().cpu().numpy()[0]
         q10 = fc.quantile(q10_level).detach().cpu().numpy()[0]
         q90 = fc.quantile(q90_level).detach().cpu().numpy()[0]
-        for c_idx in range(min(len(TARGET_CHANNEL_NAMES), med.shape[0])):
+        for c_idx in range(min(len(active_names), med.shape[0])):
             for h_idx in range(pred_len):
                 tv = tgt_raw[c_idx][h_idx]
                 if tv is None or not math.isfinite(float(tv)):
@@ -454,16 +546,29 @@ def _eval_one_model(model_id: str, val_rows: list[dict[str, Any]], device: str) 
                     cov_hits += 1
 
     per_channel: dict[str, dict[str, float]] = {}
-    for c_idx, cname in enumerate(TARGET_CHANNEL_NAMES):
+    for c_idx, cname in enumerate(active_names):
         ps = ch_preds[c_idx]
         ts = ch_tgts[c_idx]
         if ps:
             mae = sum(abs(p - t) for p, t in zip(ps, ts)) / len(ps)
             corr = _pearson(ps, ts)
+            pred_std = _std(ps)
+            tgt_std = _std(ts)
+            std_ratio = pred_std / max(1e-6, tgt_std)
         else:
             mae = 0.0
             corr = 0.0
-        per_channel[cname] = {"mae": round(mae, 5), "pearson_r": round(corr, 4), "samples": len(ps)}
+            pred_std = 0.0
+            tgt_std = 0.0
+            std_ratio = 0.0
+        per_channel[cname] = {
+            "mae": round(mae, 5),
+            "pearson_r": round(corr, 4),
+            "pred_std": round(pred_std, 5),
+            "tgt_std": round(tgt_std, 5),
+            "std_ratio": round(std_ratio, 4),
+            "samples": len(ps),
+        }
 
     return {
         "model": resolve_timestral_model_id(model_id),
