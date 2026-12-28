@@ -619,6 +619,44 @@ class TestTrainingPipeline(unittest.TestCase):
         # Strictly controlled A/B parity: baseline and rigid tempo Timestral emit identical CC64 ticks
         self.assertEqual(cc64, base_cc64)
 
+    def test_grand_staff_dynamic_inheritance_with_staff2_hairpin(self) -> None:
+        from sheet2midi.schema import DynamicMark, HairpinSpan
+
+        score = ScoreIR(
+            title="Grand Staff Hairpin Inheritance",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Piano",
+                    instrument="piano",
+                    staves=2,
+                    measures=[
+                        Measure(
+                            number=1,
+                            time_signature=TimeSignature(4, 4),
+                            events=[
+                                NoteEvent("rh1", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("F4")]),
+                                NoteEvent("lh1", "2", 2, Fraction(0), Fraction(4), [Pitch.from_name("F2")]),
+                            ],
+                        ),
+                        Measure(
+                            number=2,
+                            events=[
+                                NoteEvent("rh2", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("G4")]),
+                                NoteEvent("lh2", "2", 2, Fraction(0), Fraction(4), [Pitch.from_name("C3")]),
+                            ],
+                        ),
+                    ],
+                    dynamics=[DynamicMark(1, Fraction(0), "p", staff=1)],
+                    hairpins=[HairpinSpan(1, Fraction(2), 2, Fraction(1), kind="cresc", staff=2)],
+                )
+            ],
+        )
+        base = realize_score(score, ppq=960, default_bpm=64.0)
+        lh_bar1 = [n for n in base.tracks[0].notes if n.pitch <= 55 and n.tick_on == 0]
+        self.assertTrue(lh_bar1, "Expected left hand bar 1 note")
+        self.assertLessEqual(lh_bar1[0].velocity, 58, lh_bar1)
+
     def test_satie_gymnopedie_1_validates_and_realizes(self) -> None:
         from sheet2midi.verify.validator import validate_score
 

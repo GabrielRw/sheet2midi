@@ -162,7 +162,7 @@ def _realize_part(
     default_planner = DynamicCurvePlanner(part, unrolled, default_dynamic="mf")
     planners: dict[int, DynamicCurvePlanner] = {}
     for s in range(1, staff_count + 1):
-        has_own = any(dm.staff == s for dm in part.dynamics) or any(hp.staff == s for hp in part.hairpins)
+        has_own = any(dm.staff == s for dm in part.dynamics)
         if has_own:
             planners[s] = DynamicCurvePlanner(part, unrolled, default_dynamic="mf", staff=s)
         else:
