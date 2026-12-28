@@ -261,11 +261,20 @@ def _realize_part(
         if pn.slurred_from_prev and "accent" not in arts_low and "marcato" not in arts_low and not is_top_of_big_chord:
             vel_delta -= 4
         if curve_plan is not None:
-            raw_v = curve_plan.velocity_delta_at(onset_q)
-            if piano_human_active and part.staves >= 2:
+            is_melody_voice = (
+                (part.staves >= 2 and pn.staff == 1 and pn.pitch.midi == p_group[-1])
+                or (part.staves < 2 and pn.pitch.midi == p_group[-1])
+            )
+            if curve_plan.dual_voice_velocity and profile.supports_pedal:
+                if is_melody_voice:
+                    vel_delta += round(1.15 * curve_plan.velocity_delta_at(onset_q))
+                else:
+                    vel_delta += round(0.85 * curve_plan.accomp_velocity_delta_at(onset_q))
+            elif piano_human_active and part.staves >= 2:
+                raw_v = curve_plan.velocity_delta_at(onset_q)
                 vel_delta += round(1.20 * raw_v) if pn.staff == 1 else round(0.50 * raw_v)
             else:
-                vel_delta += raw_v
+                vel_delta += curve_plan.velocity_delta_at(onset_q)
         if profile.supports_pedal and n_voices >= 2:
             chord_cushion = max(0, (n_voices - 2) * 3)
             if pn.pitch.midi == p_group[-1]:
@@ -482,6 +491,7 @@ def realize_score(
     curve_quantile_boost: float = 0.0,
     curve_init_context: int | None = None,
     curve_forecaster: Any = None,
+    curve_dual_voice: bool = False,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
     if not score.parts:
@@ -575,6 +585,7 @@ def realize_score(
                 quantile_boost=curve_quantile_boost,
                 init_context=curve_init_context,
                 seed=seed + idx,
+                dual_voice_velocity=curve_dual_voice,
             )
             if idx == 0 and curve_plan.use_tempo_rubato:
                 tempo_map.apply_rubato_curve(curve_plan.tempo_rubato_multipliers())

@@ -105,6 +105,46 @@ def _make_sample_score() -> ScoreIR:
     )
 
 
+class _FakeDualVoiceForecaster:
+    def forecast(self, context, prediction_length: int, known_covariates=None, clip_nonnegative: bool = True):
+        # 5 channels: [log_ioi, micro_offset, velocity_residual, articulation, cc11_or_accomp_vel]
+        zeros = [0.0] * prediction_length
+        ch2 = [0.8] * prediction_length
+        ch4 = [-0.8] * prediction_length
+        med = [zeros, zeros, ch2, zeros, ch4]
+        return _FakeForecast({0.1: med, 0.5: med, 0.9: med})
+
+
+def _make_piano_two_staff_score() -> ScoreIR:
+    measures: list[Measure] = []
+    for m_num in range(1, 5):
+        ts = TimeSignature(4, 4) if m_num == 1 else None
+        measures.append(
+            Measure(
+                number=m_num,
+                time_signature=ts,
+                events=[
+                    NoteEvent(f"rh{m_num}a", "1", 1, Fraction(0), Fraction(2), [Pitch.from_name("E5")]),
+                    NoteEvent(f"rh{m_num}b", "1", 1, Fraction(2), Fraction(2), [Pitch.from_name("G5")]),
+                    NoteEvent(f"lh{m_num}a", "2", 2, Fraction(0), Fraction(2), [Pitch.from_name("C3")]),
+                    NoteEvent(f"lh{m_num}b", "2", 2, Fraction(2), Fraction(2), [Pitch.from_name("G3")]),
+                ],
+            )
+        )
+    return ScoreIR(
+        title="Dual Voice Piano",
+        parts=[
+            Part(
+                id="P1",
+                name="Piano",
+                instrument="piano",
+                staves=2,
+                measures=measures,
+            )
+        ],
+    )
+
+
 class TestMistralAndTimestral(unittest.TestCase):
     def test_encode_image_data_uri_mime_and_base64(self) -> None:
         raw_png = b"\x89PNG\r\n\x1a\nfake"
@@ -293,6 +333,59 @@ class TestMistralAndTimestral(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 load_timestral_forecaster("timestral-5m")
         self.assertIn("timestral", str(ctx.exception))
+
+    def test_dual_voice_velocity_separates_melody_and_accompaniment(self) -> None:
+        score = _make_piano_two_staff_score()
+        fake = _FakeDualVoiceForecaster()
+
+        base_perf = realize_score(score, ppq=960, default_bpm=100.0)
+        dual_perf = realize_score(
+            score,
+            ppq=960,
+            default_bpm=100.0,
+            curve_model="timestral-5m",
+            curve_strength=1.0,
+            curve_init_context=4,
+            curve_forecaster=fake,
+            curve_dual_voice=True,
+        )
+        legacy_perf = realize_score(
+            score,
+            ppq=960,
+            default_bpm=100.0,
+            curve_model="timestral-5m",
+            curve_strength=1.0,
+            curve_init_context=4,
+            curve_forecaster=fake,
+            curve_dual_voice=False,
+        )
+
+        # Measure 3 and 4 start at tick 8 * 960 = 7680, safely inside forecasted windows
+        def _vels_by_pitch(perf):
+            out = {"rh": [], "lh": []}
+            for n in perf.tracks[0].notes:
+                if n.tick_on >= 7680:
+                    if n.pitch >= 60:
+                        out["rh"].append(n.velocity)
+                    else:
+                        out["lh"].append(n.velocity)
+            return out
+
+        base_v = _vels_by_pitch(base_perf)
+        dual_v = _vels_by_pitch(dual_perf)
+        legacy_v = _vels_by_pitch(legacy_perf)
+
+        self.assertTrue(base_v["rh"] and base_v["lh"])
+        # Dual voice raises right hand melody velocity and lowers left hand accompaniment velocity
+        for b, d in zip(base_v["rh"], dual_v["rh"]):
+            self.assertGreater(d, b)
+        for b, d in zip(base_v["lh"], dual_v["lh"]):
+            self.assertLess(d, b)
+        # Legacy mode raises both hands from Ch 2 equally
+        for b, leg in zip(base_v["rh"], legacy_v["rh"]):
+            self.assertGreater(leg, b)
+        for b, leg in zip(base_v["lh"], legacy_v["lh"]):
+            self.assertGreater(leg, b)
 
     def test_cli_doctor_and_repair_missing_key(self) -> None:
         buf = io.StringIO()
