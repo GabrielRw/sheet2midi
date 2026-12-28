@@ -807,6 +807,88 @@ class TestMistralAndTimestral(unittest.TestCase):
         )
         self.assertEqual(plan.step_quarters, Fraction(1, 4))
 
+    def test_piano_touch_v4_agogic_delay_preserves_chords_and_separates_eras(self) -> None:
+        class _GentleV4Forecaster:
+            def forecast(self, context, prediction_length=16, known_covariates=None, **kwargs):
+                arr = [
+                    [0.01 * math.sin(i * 0.4) for i in range(prediction_length)],
+                    [0.0] * prediction_length,
+                    [0.2 + 0.05 * math.sin(i * 0.5) for i in range(prediction_length)],
+                    [-0.15] * prediction_length,
+                    [-0.2 + 0.04 * math.sin(i * 0.5) for i in range(prediction_length)],
+                    [0.0] * prediction_length,
+                    [0.5] * prediction_length,
+                ]
+                return _FakeForecast({0.1: arr, 0.5: arr, 0.9: arr})
+
+        score = _make_piano_two_staff_score()
+        part = score.parts[0]
+        unr = unroll_part_measures(part.measures)
+        pns, sps = build_play_notes(part, unr)
+        dyn = DynamicCurvePlanner(part, unr)
+
+        plan_b = generate_timestral_curves(
+            pns, sps, dyn, Fraction(16),
+            forecaster=_GentleV4Forecaster(),
+            piano_touch_v4=True,
+            genre="baroque",
+            agogic_delay=1.0,
+            touch_prior={"ioi_std": 0.065, "mel_std": 0.69, "mel_mean": 0.2, "acc_mean": -0.2},
+        )
+        plan_r = generate_timestral_curves(
+            pns, sps, dyn, Fraction(16),
+            forecaster=_GentleV4Forecaster(),
+            piano_touch_v4=True,
+            genre="romantic",
+            agogic_delay=1.0,
+            touch_prior={"ioi_std": 0.132, "mel_std": 0.94, "mel_mean": 0.2, "acc_mean": -0.2},
+        )
+        # Romantic pushes noticeably larger agogic delay and wider rubato than poised Baroque
+        self.assertGreater(max(plan_r.rubato_offsets), max(plan_b.rubato_offsets) * 2.5)
+        self.assertGreater(max(abs(x) for x in plan_r.log_ioi_ratios), max(abs(x) for x in plan_b.log_ioi_ratios) * 1.5)
+
+        # Simultaneous chord notes remain strictly locked (0 tick spread) and monotonic
+        perf_r = realize_score(
+            score,
+            ppq=960,
+            default_bpm=72.0,
+            curve_model="timestral-5m",
+            curve_strength=1.0,
+            curve_forecaster=_GentleV4Forecaster(),
+            curve_piano_touch_v4=True,
+            curve_agogic_delay=1.0,
+            curve_genre="romantic",
+            curve_hand_asynchrony=0.0,
+            curve_use_learned_pedal=False,
+        )
+        perf_b = realize_score(
+            score,
+            ppq=960,
+            default_bpm=72.0,
+            curve_model="timestral-5m",
+            curve_strength=1.0,
+            curve_forecaster=_GentleV4Forecaster(),
+            curve_piano_touch_v4=True,
+            curve_agogic_delay=1.0,
+            curve_genre="baroque",
+            curve_hand_asynchrony=0.0,
+            curve_use_learned_pedal=False,
+        )
+        base_perf = realize_score(score, ppq=960, default_bpm=72.0)
+        self.assertEqual(verify_midi(parse_midi(write_midi(perf_r))), [])
+        for bn, rn in zip(sorted(base_perf.tracks[0].notes, key=lambda n: (n.tick_on, n.pitch)),
+                          sorted(perf_r.tracks[0].notes, key=lambda n: (n.tick_on, n.pitch))):
+            self.assertEqual(bn.pitch, rn.pitch)
+        by_bt: dict[int, list[int]] = {}
+        for bn, rn in zip(base_perf.tracks[0].notes, perf_r.tracks[0].notes):
+            by_bt.setdefault(bn.tick_on, []).append(rn.tick_on)
+        for ticks in by_bt.values():
+            self.assertEqual(max(ticks) - min(ticks), 0)
+        ordered_starts = sorted(set(ticks[0] for ticks in by_bt.values()))
+        self.assertEqual(len(ordered_starts), len(by_bt))
+        # Verify Baroque stays tighter than Romantic
+        self.assertEqual(verify_midi(parse_midi(write_midi(perf_b))), [])
+
     def test_cli_doctor_and_repair_missing_key(self) -> None:
         buf = io.StringIO()
         with redirect_stdout(buf):

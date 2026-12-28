@@ -238,6 +238,7 @@ class ExpressiveCurvePlan:
     piano_v2: bool = False
     hand_asynchrony_scale: float = 1.0
     piano_touch_v4: bool = False
+    agogic_delay: float = 0.0
     _cumulative_rubato_q: list[float] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -1101,10 +1102,12 @@ def generate_timestral_curves(
     genre: str | None = None,
     piano_touch_v4: bool = False,
     touch_prior: dict[str, Any] | None = None,
+    agogic_delay: float = 0.0,
 ) -> ExpressiveCurvePlan:
     """Generate bounded 5 or 7 channel expressive curves using rolling phrase windows."""
     model_id = resolve_timestral_model_id(model_name)
     touch_v4 = bool(piano_touch_v4)
+    clamped_agogic = _clamp(float(agogic_delay), 0.0, 1.5)
     if touch_v4:
         piano_v2 = True
         if step_quarters >= Fraction(1, 2):
@@ -1141,7 +1144,9 @@ def generate_timestral_curves(
             )
         )
     )
-    if piano_v2 and (temp > 0.0 or rub_scale > 1.0 or q_boost > 0.0):
+    if touch_v4 and clamped_agogic > 0.0:
+        max_timing_q = 0.14
+    elif piano_v2 and (temp > 0.0 or rub_scale > 1.0 or q_boost > 0.0):
         max_timing_q = _clamp(max_timing_q + 0.02 * temp, 0.06, 0.14)
     extra_timing_gain = (
         0.0
@@ -1198,6 +1203,7 @@ def generate_timestral_curves(
 
     # Precompute full score expressive prior so rolling windows never collapse into damped self feedback
     active_genre = genre.strip().lower() if genre is not None else None
+    resolved_prior: dict[str, Any] | None = None
     if touch_v4:
         resolved_prior = touch_prior if touch_prior is not None else load_touch_prior(model_id)
         full_seed = build_touch_v4_seed(cov_cont, total_len, prior=resolved_prior, genre=active_genre)
@@ -1416,11 +1422,84 @@ def generate_timestral_curves(
 
     if touch_v4:
         ioi_cap = 0.30 * max(1.0, min(1.25, clamped_strength))
-        log_ioi = [_clamp(v * clamped_strength, -ioi_cap, ioi_cap) for v in smoothed[0]]
-        micro_off = [_clamp(v * clamped_strength, -0.06, 0.06) for v in smoothed[1]]
-        vel_off = [_clamp(v * 14.0 * clamped_strength, -36.0, 36.0) for v in smoothed[2]]
+        raw_ioi = list(smoothed[0])
+        raw_mel = list(smoothed[2])
+        raw_acc = list(smoothed[4])
+        base_micro = [_clamp(v * clamped_strength, -0.06, 0.06) for v in smoothed[1]]
+
+        if clamped_agogic > 0.0:
+            p_info = resolved_prior or {}
+            prior_ioi_std = float(
+                p_info.get("ioi_std", 0.065 if active_genre == "baroque" else (0.16 if active_genre == "impressionist" else 0.13))
+            )
+            prior_mel_std = float(
+                p_info.get("mel_std", 0.69 if active_genre == "baroque" else (1.14 if active_genre == "impressionist" else 0.94))
+            )
+
+            # Prior calibrated rubato expansion (strictly following Timestral's predicted contours)
+            ioi_sm = _gaussian_smooth_1d(raw_ioi, radius=3, sigma=1.5)
+            ioi_mean = sum(ioi_sm) / max(1, len(ioi_sm))
+            ioi_centered = [v - ioi_mean for v in ioi_sm]
+            ioi_cur_std = math.sqrt(sum(v * v for v in ioi_centered) / max(1, len(ioi_centered)))
+            target_ioi_std = prior_ioi_std * 0.55 * clamped_agogic
+            ioi_gain = min(4.5, target_ioi_std / max(1e-4, ioi_cur_std)) if ioi_cur_std > 1e-4 else 1.0
+            log_ioi = [_clamp(v * ioi_gain * clamped_strength, -ioi_cap, ioi_cap) for v in ioi_centered]
+
+            # Prior calibrated dynamic phrasing expansion (preserving exact learned voicing gap means)
+            def _expand_centered(vals: list[float], target_std: float) -> list[float]:
+                if len(vals) < 2:
+                    return list(vals)
+                m = sum(vals) / len(vals)
+                dev = [v - m for v in vals]
+                cur_s = math.sqrt(sum(d * d for d in dev) / len(dev))
+                gain = min(3.5, target_std / max(1e-4, cur_s)) if cur_s > 1e-4 else 1.0
+                return [_clamp(m + d * gain, -2.2, 2.2) for d in dev]
+
+            target_vel_std = prior_mel_std * 0.60 * min(1.2, clamped_agogic)
+            raw_mel = _expand_centered(raw_mel, target_vel_std)
+            raw_acc = _expand_centered(raw_acc, target_vel_std * 0.90)
+
+            # Musical agogic holdback delay driven by era elasticity, Timestral deceleration, leaps, climax, and cadence
+            era_elast = _clamp((prior_ioi_std - 0.045) / 0.085, 0.15, 1.35)
+            interval_in_c = cov_cont[1]
+            phrase_pos_c = cov_cont[4]
+            harm_tension_c = cov_cont[10]
+            climax_c = cov_cont[15] if len(cov_cont) > 15 else [0.0] * total_len
+            cadence_c = cov_cont[17] if len(cov_cont) > 17 else [0.0] * total_len
+            raw_delay: list[float] = []
+            for i in range(total_len):
+                d = 0.0
+                if log_ioi[i] > 0.0:
+                    d += log_ioi[i] * 0.35
+                if interval_in_c[i] >= 3.0 / 12.0:
+                    d += 0.042 * min(1.5, interval_in_c[i] * 2.2)
+                if climax_c[i] > 0.55:
+                    d += 0.028 * (climax_c[i] - 0.55) / 0.45
+                if harm_tension_c[i] > 0.55:
+                    d += 0.020 * (harm_tension_c[i] - 0.55) / 0.45
+                if cadence_c[i] > 0.65:
+                    d += 0.025 * (cadence_c[i] - 0.65) / 0.35
+                if i >= 8 and phrase_pos_c[i] < 0.08:
+                    d += 0.016
+                raw_delay.append(d)
+
+            # Smooth asymmetric release envelope so delayed peaks glide gracefully back onto the beat
+            smooth_delay: list[float] = []
+            state = 0.0
+            for d in raw_delay:
+                state = max(d, state * 0.62)
+                smooth_delay.append(state)
+            micro_off = [
+                _clamp(base_micro[i] + clamped_agogic * era_elast * smooth_delay[i], -0.02, 0.11)
+                for i in range(total_len)
+            ]
+        else:
+            log_ioi = [_clamp(v * clamped_strength, -ioi_cap, ioi_cap) for v in raw_ioi]
+            micro_off = base_micro
+
+        vel_off = [_clamp(v * 14.0 * clamped_strength, -36.0, 36.0) for v in raw_mel]
         art_scales = [_clamp(math.exp(v * clamped_strength), 0.52, 1.45) for v in smoothed[3]]
-        accomp_vel_off = [_clamp(v * 14.0 * clamped_strength, -36.0, 36.0) for v in smoothed[4]]
+        accomp_vel_off = [_clamp(v * 14.0 * clamped_strength, -36.0, 36.0) for v in raw_acc]
         async_off = [_clamp(v * clamped_strength, -0.08, 0.08) for v in smoothed[5]]
         harm_chg = cov_cont[16]
         cc64_curve = []
@@ -1429,7 +1508,7 @@ def generate_timestral_curves(
             if harm_chg[i] > 0.55 and p < 0.65:
                 p = min(p, 0.14)
             cc64_curve.append(p)
-        cc_off = [_clamp(v * 14.0 * clamped_strength, -28.0, 28.0) for v in smoothed[2]]
+        cc_off = [_clamp(v * 14.0 * clamped_strength, -28.0, 28.0) for v in raw_mel]
     elif piano_v2:
         ioi_cap = 0.24 * max(1.0, min(1.3, clamped_strength))
         log_ioi = [_clamp(v * clamped_strength, -ioi_cap, ioi_cap) for v in smoothed[0]]
@@ -1509,4 +1588,5 @@ def generate_timestral_curves(
         piano_v2=piano_v2,
         hand_asynchrony_scale=hand_asynchrony_scale,
         piano_touch_v4=touch_v4,
+        agogic_delay=clamped_agogic,
     )

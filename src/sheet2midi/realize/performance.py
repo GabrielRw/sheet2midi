@@ -563,6 +563,7 @@ def realize_score(
     curve_use_learned_pedal: bool = False,
     curve_genre: str | None = None,
     curve_piano_touch_v4: bool = False,
+    curve_agogic_delay: float = 0.0,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
     if not score.parts:
@@ -663,6 +664,7 @@ def realize_score(
                 hand_asynchrony_scale=curve_hand_asynchrony,
                 genre=curve_genre,
                 piano_touch_v4=curve_piano_touch_v4,
+                agogic_delay=curve_agogic_delay,
             )
             if idx == 0 and curve_plan.use_tempo_rubato:
                 tempo_map.apply_rubato_curve(curve_plan.tempo_rubato_multipliers())
