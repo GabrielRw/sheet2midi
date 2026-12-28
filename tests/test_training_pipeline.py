@@ -632,6 +632,94 @@ class TestTrainingPipeline(unittest.TestCase):
         self.assertEqual(verify_midi(info), [])
         self.assertEqual(info["unclosed_notes"], 0)
 
+    def test_polyphonic_top_voice_and_quantile_boost_zero_mean_rubato(self) -> None:
+        class _FakeBandForecaster:
+            quantile_levels = (0.1, 0.5, 0.9)
+
+            class _BandResult:
+                quantile_levels = (0.1, 0.5, 0.9)
+
+                def __init__(self, lo, mid, hi):
+                    self._map = {0.1: [lo], 0.5: [mid], 0.9: [hi]}
+
+                @property
+                def median(self):
+                    return self._map[0.5]
+
+                def quantile(self, q):
+                    return self._map[q]
+
+            def forecast(
+                self,
+                context,
+                prediction_length: int,
+                known_covariates=None,
+                categorical_known_covariates=None,
+                symmetric_averaging: bool = False,
+                clip_nonnegative: bool = False,
+            ):
+                mid = [
+                    [0.08 * math.sin(i * 0.5) + 0.04 for i in range(prediction_length)],
+                    [0.015 * math.cos(i * 0.4) for i in range(prediction_length)],
+                    [0.35 * math.sin(i * 0.45) for i in range(prediction_length)],
+                    [0.06 * math.cos(i * 0.3) for i in range(prediction_length)],
+                    [0.45 * math.sin(i * 0.35) for i in range(prediction_length)],
+                ]
+                lo = [[v - (0.04 if ch == 0 else 0.35) for v in row] for ch, row in enumerate(mid)]
+                hi = [[v + (0.04 if ch == 0 else 0.35) for v in row] for ch, row in enumerate(mid)]
+                return self._BandResult(lo, mid, hi)
+
+        repo_root = Path(__file__).resolve().parents[1]
+        satie = ScoreIR.load_json(repo_root / "examples" / "satie_gymnopedie_1.json")
+        part = satie.parts[0]
+        unr = unroll_part_measures(part.measures)
+        pns, slurs = build_play_notes(part, unr)
+        dyn = DynamicCurvePlanner(part, unr)
+        tm = TempoMap(satie, unr)
+        cov_cont, _ = extract_rich_covariates(pns, slurs, dyn, tm, tm.total_quarters, instrument="piano")
+        # In bar 5 (3/4, starts at quarter 12): beat 2 (step 26) plays RH F#5 (78) above LH chord [59,62,66],
+        # and beat 3 (step 28) plays RH A5 (81). Top voice tracking must pick the melody rather than LH bass.
+        self.assertGreater(cov_cont[0][26], 0.5)
+        self.assertGreater(cov_cont[0][28], 0.8)
+
+        fake = _FakeBandForecaster()
+        base = realize_score(satie, ppq=960)
+        q50 = realize_score(
+            satie,
+            ppq=960,
+            curve_model="timestral-5m",
+            curve_strength=0.75,
+            curve_style_id=1,
+            curve_forecaster=fake,
+        )
+        expr = realize_score(
+            satie,
+            ppq=960,
+            curve_model="timestral-5m",
+            curve_strength=1.30,
+            curve_style_id=1,
+            curve_quantile_boost=1.10,
+            curve_anchor=0.35,
+            curve_init_context=12,
+            curve_rubato=1.85,
+            curve_temperature=0.0,
+            curve_bloom=0.55,
+            curve_forecaster=fake,
+        )
+        e_info = parse_midi(write_midi(expr))
+        self.assertEqual(verify_midi(e_info), [])
+        self.assertEqual(e_info["unclosed_notes"], 0)
+        base_cc64 = sum(1 for cc in base.tracks[0].ccs if cc.controller == 64)
+        expr_cc64 = sum(1 for cc in expr.tracks[0].ccs if cc.controller == 64)
+        self.assertEqual(expr_cc64, base_cc64)
+
+        q50_vels = [n.velocity for n in q50.tracks[0].notes]
+        expr_vels = [n.velocity for n in expr.tracks[0].notes]
+        self.assertGreater(max(expr_vels) - min(expr_vels), max(q50_vels) - min(q50_vels))
+        self.assertGreater(len(expr.tempo_events), 5)
+        dur_ratio = expr.duration_seconds / max(0.1, base.duration_seconds)
+        self.assertLessEqual(abs(dur_ratio - 1.0), 0.05)
+
     def test_finetune_without_optional_deps_errors_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict("sys.modules", {"timestral": None}):

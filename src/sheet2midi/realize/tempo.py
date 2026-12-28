@@ -224,7 +224,7 @@ class TempoMap:
         def _mult_at(q: Fraction) -> float:
             idx = bisect.bisect_right(mult_qs, q) - 1
             raw_m = ordered_mults[max(0, idx)][1]
-            return max(0.86, min(1.14, float(raw_m)))
+            return max(0.82, min(1.18, float(raw_m)))
 
         ev_map: dict[Fraction, float] = {}
         for eq, ebpm in orig_events:
@@ -236,12 +236,12 @@ class TempoMap:
 
         last_emitted: float | None = None
         for q, mult in ordered_mults:
-            clamped_m = max(0.86, min(1.14, float(mult)))
+            clamped_m = max(0.82, min(1.18, float(mult)))
             base = _orig_bpm_at(q)
             if base < 0.6 * self.base_bpm:
                 continue
             scaled = max(24.0, min(300.0, base * clamped_m))
-            if q == 0 or last_emitted is None or abs(scaled - last_emitted) >= 0.6:
+            if q == 0 or last_emitted is None or abs(scaled - last_emitted) >= 0.35:
                 ev_map[q] = scaled
                 last_emitted = scaled
 

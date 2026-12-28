@@ -231,6 +231,7 @@ def _realize_part(
             curve_plan.use_tempo_rubato
             or curve_plan.max_timing_quarters > 0.05
             or curve_plan.bloom_strength > 0.0
+            or curve_plan.quantile_boost > 0.0
         )
     )
     onset_pitches: dict[Fraction, list[int]] = {}
@@ -256,7 +257,11 @@ def _realize_part(
         if pn.slurred_from_prev and "accent" not in arts_low and "marcato" not in arts_low:
             vel_delta -= 4
         if curve_plan is not None:
-            vel_delta += curve_plan.velocity_delta_at(onset_q)
+            raw_v = curve_plan.velocity_delta_at(onset_q)
+            if piano_human_active and part.staves >= 2:
+                vel_delta += round(1.20 * raw_v) if pn.staff == 1 else round(0.50 * raw_v)
+            else:
+                vel_delta += raw_v
         if piano_human_active:
             p_group = onset_pitches.get(onset_q, [pn.pitch.midi])
             if len(p_group) >= 2 or part.staves >= 2:
@@ -451,6 +456,8 @@ def realize_score(
     curve_rubato: float = 1.0,
     curve_bloom: float = 0.0,
     curve_breath: float = 0.0,
+    curve_quantile_boost: float = 0.0,
+    curve_init_context: int | None = None,
     curve_forecaster: Any = None,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
@@ -542,6 +549,8 @@ def realize_score(
                 rubato_scale=curve_rubato,
                 bloom_strength=curve_bloom,
                 phrase_breath_quarters=curve_breath,
+                quantile_boost=curve_quantile_boost,
+                init_context=curve_init_context,
                 seed=seed + idx,
             )
             if idx == 0 and curve_plan.use_tempo_rubato:
