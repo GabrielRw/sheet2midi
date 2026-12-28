@@ -776,13 +776,18 @@ class TestMistralAndTimestral(unittest.TestCase):
             lh = [n for n in perf.tracks[0].notes if n.tick_on >= 7500 and n.pitch < 60]
             gap = (sum(n.velocity for n in rh) / len(rh)) - (sum(n.velocity for n in lh) / len(lh))
             dur = sum(n.tick_off - n.tick_on for n in rh) / len(rh)
-            return gap, dur
+            lh_dur = sum(n.tick_off - n.tick_on for n in lh) / len(lh)
+            return gap, dur, lh_dur
 
-        gap_b, dur_b = _stats(perf_blend)
-        gap_h, dur_h = _stats(perf_bright)
+        gap_b, dur_b, _ = _stats(perf_blend)
+        gap_h, dur_h, lh_dur_h = _stats(perf_bright)
         # Direct voicing authority yields dramatically wider melody vs accomp gap and shorter release
         self.assertGreater(gap_h - gap_b, 12.0)
         self.assertLess(dur_h, dur_b * 0.72)
+        # Left hand bass and accompaniment notes keep warm sustain (>= 80% of written duration)
+        base_perf_lh = [n for n in realize_score(score, ppq=960, default_bpm=100.0).tracks[0].notes if n.tick_on >= 7500 and n.pitch < 60]
+        base_lh_dur = sum(n.tick_off - n.tick_on for n in base_perf_lh) / len(base_perf_lh)
+        self.assertGreaterEqual(lh_dur_h, base_lh_dur * 0.80)
 
         # Verify touch_prior.json loading from checkpoint folder
         with tempfile.TemporaryDirectory() as tmp:

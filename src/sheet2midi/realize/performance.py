@@ -419,8 +419,13 @@ def _realize_part(
                 if curve_plan is not None and not is_ornamented:
                     if curve_plan.piano_touch_v4 and profile.supports_pedal:
                         a_sc = curve_plan.articulation_scale_at(onset_q)
-                        if pn.slurred_to_next:
-                            a_sc = max(0.65, min(1.35, a_sc))
+                        if is_melody_voice:
+                            lo_sc, hi_sc = (0.82, 1.35) if pn.slurred_to_next else (0.58, 1.40)
+                        else:
+                            # Keep accompaniment and left hand bass notes sustaining warmly under pedal
+                            lo_sc = 0.88 if o_dur >= Fraction(1) else 0.80
+                            hi_sc = 1.35
+                        a_sc = max(lo_sc, min(hi_sc, a_sc))
                         note_len = max(12, round(note_len * a_sc))
                     elif not pn.slurred_to_next:
                         note_len = max(12, round(note_len * curve_plan.articulation_scale_at(onset_q)))

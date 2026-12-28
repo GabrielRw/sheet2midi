@@ -1502,10 +1502,13 @@ def generate_timestral_curves(
         accomp_vel_off = [_clamp(v * 14.0 * clamped_strength, -36.0, 36.0) for v in raw_acc]
         async_off = [_clamp(v * clamped_strength, -0.08, 0.08) for v in smoothed[5]]
         harm_chg = cov_cont[16]
+        raw_ch6_mean = (sum(raw_ch6) / len(raw_ch6)) if raw_ch6 else 0.0
         cc64_curve = []
         for i, v in enumerate(raw_ch6):
             p = _clamp(v, 0.0, 0.96)
-            if harm_chg[i] > 0.55 and p < 0.65:
+            if i == 0 and raw_ch6_mean > 0.45:
+                p = max(p, 0.72)
+            elif harm_chg[i] > 0.55 and harm_chg[i] > harm_chg[i - 1] + 0.05 and p < 0.72:
                 p = min(p, 0.14)
             cc64_curve.append(p)
         cc_off = [_clamp(v * 14.0 * clamped_strength, -28.0, 28.0) for v in raw_mel]
