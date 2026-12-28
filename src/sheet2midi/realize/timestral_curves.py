@@ -59,6 +59,37 @@ V2_CHANNEL_BOUNDS: tuple[tuple[float, float], ...] = (
 )
 DEFAULT_STYLE_PROFILE: tuple[float, float, float, float] = (1.0, 1.0, 0.7, 0.65)
 
+GENRE_NAMES: tuple[str, ...] = ("baroque", "classical", "romantic", "impressionist")
+GENRE_IDS: dict[str, int] = {
+    "baroque": 0,
+    "classical": 1,
+    "romantic": 2,
+    "impressionist": 3,
+}
+
+# RevIN safe, permutation invariant, phase locked binary patterns (period divides 8)
+_GENRE_BINARY_SPEC: dict[str, tuple[int, tuple[float, ...]]] = {
+    "baroque": (0, (1.0, 0.0, 0.0, 0.0)),
+    "classical": (1, (1.0, 0.0)),
+    "romantic": (2, (1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)),
+    "impressionist": (3, (1.0, 1.0, 1.0, 0.0)),
+}
+
+
+def encode_genre_binary_channels(genre: str, n_steps: int) -> list[list[float]]:
+    """Encode a piano era genre into 4 strict {0.0, 1.0} binary rows surviving instance norm."""
+    key = (genre or "").strip().lower()
+    if key not in _GENRE_BINARY_SPEC:
+        raise ValueError(f"Unknown genre {genre!r}; expected one of {GENRE_NAMES}")
+    count_ones, pattern = _GENRE_BINARY_SPEC[key]
+    plen = len(pattern)
+    rows: list[list[float]] = []
+    for row_idx in range(3):
+        val = 1.0 if row_idx < count_ones else 0.0
+        rows.append([val] * n_steps)
+    rows.append([pattern[i % plen] for i in range(n_steps)])
+    return rows
+
 CONTINUOUS_COVARIATE_NAMES: tuple[str, ...] = (
     "pitch_norm",
     "interval_in",
@@ -534,6 +565,7 @@ def extract_v2_covariates(
     style_id: int = 1,
     step_quarters: Fraction = Fraction(1, 2),
     style_profile: tuple[float, float, float, float] = DEFAULT_STYLE_PROFILE,
+    genre: str | None = None,
 ) -> tuple[list[list[float]], list[list[float]]]:
     """Extract 22 continuous and 4 categorical V2 piano covariates on a fixed quarter grid."""
     step = step_quarters if step_quarters > 0 else Fraction(1, 2)
@@ -629,17 +661,22 @@ def extract_v2_covariates(
             inter_pcs = prev_pcs & next_pcs
             harmonic_change_rate.append(_clamp(1.0 - (len(inter_pcs) / len(union_pcs)), 0.0, 1.0))
 
-    rubato_depth, dynamic_range, hand_async, pedal_bloom = (float(x) for x in style_profile)
+    if genre is not None:
+        tail_rows = encode_genre_binary_channels(genre, n_steps)
+    else:
+        rubato_depth, dynamic_range, hand_async, pedal_bloom = (float(x) for x in style_profile)
+        tail_rows = [
+            [rubato_depth] * n_steps,
+            [dynamic_range] * n_steps,
+            [hand_async] * n_steps,
+            [pedal_bloom] * n_steps,
+        ]
     v2_cont = list(cov_cont) + [
         section_pos,
         climax_proximity,
         harmonic_change_rate,
         cadence_weight,
-        [rubato_depth] * n_steps,
-        [dynamic_range] * n_steps,
-        [hand_async] * n_steps,
-        [pedal_bloom] * n_steps,
-    ]
+    ] + tail_rows
     return v2_cont, cov_cat
 
 
@@ -663,7 +700,12 @@ def extract_score_covariates(
     return [continuous[0], continuous[1], continuous[7], continuous[6], continuous[8]]
 
 
-def build_expressive_seed(covariates: list[list[float]], seed_len: int, style_id: int = 0) -> list[list[float]]:
+def build_expressive_seed(
+    covariates: list[list[float]],
+    seed_len: int,
+    style_id: int = 0,
+    genre: str | None = None,
+) -> list[list[float]]:
     """Build a style aware 5 channel warm start residual seed aligned with target channels."""
     total_len = min(len(covariates[0]), max(1, seed_len))
     if len(covariates) >= 14:
@@ -683,34 +725,72 @@ def build_expressive_seed(covariates: list[list[float]], seed_len: int, style_id
         dyn_slope = [0.0] * len(pitch_norm)
         harm_tension = [0.0] * len(pitch_norm)
 
-    s_idx = int(style_id) % 3
-    if s_idx == 1:
-        # Romantic: wider rubato, lush CC11 arch, legato articulation bias, warmer velocity
-        ioi_gain = 1.6
-        vel_mw_w = 0.25
-        vel_arch_w = 0.40
-        vel_bias = 0.08
-        art_bias = 0.12
-        cc_arch_w = 0.45
-        cc_bias = 0.15
-    elif s_idx == 2:
-        # Baroque: tighter rubato, crisp detached articulation, strong downbeat accents
-        ioi_gain = 0.5
-        vel_mw_w = 0.45
+    g_key = genre.strip().lower() if genre is not None else ""
+    if g_key == "baroque":
+        # Baroque: steady pulse, crisp articulation, clear downbeat hierarchy
+        ioi_gain = 0.45
+        vel_mw_w = 0.40
         vel_arch_w = 0.25
-        vel_bias = 0.05
-        art_bias = -0.14
-        cc_arch_w = 0.30
-        cc_bias = 0.0
-    else:
-        # Classical: balanced baseline phrasing
-        ioi_gain = 1.0
-        vel_mw_w = 0.25
+        vel_bias = 0.04
+        art_bias = -0.12
+        cc_arch_w = 0.25
+        cc_bias = -0.05
+    elif g_key == "classical":
+        # Classical: balanced poise, light articulation, clear phrasing
+        ioi_gain = 0.85
+        vel_mw_w = 0.30
         vel_arch_w = 0.30
         vel_bias = 0.0
-        art_bias = 0.0
-        cc_arch_w = 0.35
+        art_bias = -0.02
+        cc_arch_w = 0.32
         cc_bias = 0.0
+    elif g_key == "romantic":
+        # Romantic: generous rubato, singing legato, warm expressive arch
+        ioi_gain = 1.55
+        vel_mw_w = 0.25
+        vel_arch_w = 0.42
+        vel_bias = 0.08
+        art_bias = 0.10
+        cc_arch_w = 0.45
+        cc_bias = 0.14
+    elif g_key == "impressionist":
+        # Impressionist: floating pulse, legato wash, delicate coloristic touch
+        ioi_gain = 1.15
+        vel_mw_w = 0.18
+        vel_arch_w = 0.38
+        vel_bias = -0.02
+        art_bias = 0.16
+        cc_arch_w = 0.48
+        cc_bias = 0.18
+    else:
+        s_idx = int(style_id) % 3
+        if s_idx == 1:
+            # Romantic: wider rubato, lush CC11 arch, legato articulation bias, warmer velocity
+            ioi_gain = 1.6
+            vel_mw_w = 0.25
+            vel_arch_w = 0.40
+            vel_bias = 0.08
+            art_bias = 0.12
+            cc_arch_w = 0.45
+            cc_bias = 0.15
+        elif s_idx == 2:
+            # Baroque: tighter rubato, crisp detached articulation, strong downbeat accents
+            ioi_gain = 0.5
+            vel_mw_w = 0.45
+            vel_arch_w = 0.25
+            vel_bias = 0.05
+            art_bias = -0.14
+            cc_arch_w = 0.30
+            cc_bias = 0.0
+        else:
+            # Classical: balanced baseline phrasing
+            ioi_gain = 1.0
+            vel_mw_w = 0.25
+            vel_arch_w = 0.30
+            vel_bias = 0.0
+            art_bias = 0.0
+            cc_arch_w = 0.35
+            cc_bias = 0.0
 
     log_ioi_seed: list[float] = []
     micro_seed: list[float] = []
@@ -935,6 +1015,7 @@ def generate_timestral_curves(
     style_profile: tuple[float, float, float, float] | None = None,
     phrase_intensity: float = 0.0,
     hand_asynchrony_scale: float = 1.0,
+    genre: str | None = None,
 ) -> ExpressiveCurvePlan:
     """Generate bounded 5 or 7 channel expressive curves using rolling phrase windows."""
     model_id = resolve_timestral_model_id(model_name)
@@ -989,6 +1070,7 @@ def generate_timestral_curves(
             style_id=style_id,
             step_quarters=step_quarters,
             style_profile=active_profile,
+            genre=genre,
         )
     else:
         cov_cont, cov_cat = extract_rich_covariates(
@@ -1019,19 +1101,35 @@ def generate_timestral_curves(
         init_ctx = min(window_context, max(4, min(32, total_len // 2)))
 
     # Precompute full score expressive prior so rolling windows never collapse into damped self feedback
+    active_genre = genre.strip().lower() if genre is not None else None
     if piano_v2:
-        base_seed = build_expressive_seed(cov_cont[:14], total_len, style_id=style_id)
+        base_seed = build_expressive_seed(cov_cont[:14], total_len, style_id=style_id, genre=active_genre)
+        if active_genre == "baroque":
+            acc_seed = [_clamp(0.68 * base_seed[2][i] + 0.14 * cov_cont[7][i], -1.5, 1.5) for i in range(total_len)]
+            ped_seed = [0.06 if cov_cont[16][i] > 0.40 else 0.16 for i in range(total_len)]
+        elif active_genre == "classical":
+            acc_seed = [_clamp(0.60 * base_seed[2][i] + 0.12 * cov_cont[7][i], -1.5, 1.5) for i in range(total_len)]
+            ped_seed = [0.08 if cov_cont[16][i] > 0.45 else 0.42 for i in range(total_len)]
+        elif active_genre == "romantic":
+            acc_seed = [_clamp(0.52 * base_seed[2][i] + 0.10 * cov_cont[7][i], -1.5, 1.5) for i in range(total_len)]
+            ped_seed = [0.15 if cov_cont[16][i] > 0.45 else 0.76 for i in range(total_len)]
+        elif active_genre == "impressionist":
+            acc_seed = [_clamp(0.45 * base_seed[2][i] + 0.08 * cov_cont[7][i], -1.5, 1.5) for i in range(total_len)]
+            ped_seed = [0.24 if cov_cont[16][i] > 0.50 else 0.84 for i in range(total_len)]
+        else:
+            acc_seed = [_clamp(0.55 * base_seed[2][i] + 0.12 * cov_cont[7][i], -1.5, 1.5) for i in range(total_len)]
+            ped_seed = [0.15 if cov_cont[16][i] > 0.45 else 0.72 for i in range(total_len)]
         full_seed = [
             list(base_seed[0]),
             list(base_seed[1]),
             list(base_seed[2]),
             list(base_seed[3]),
-            [_clamp(0.55 * base_seed[2][i] + 0.12 * cov_cont[7][i], -1.5, 1.5) for i in range(total_len)],
+            acc_seed,
             [0.0] * total_len,
-            [0.15 if cov_cont[16][i] > 0.45 else 0.72 for i in range(total_len)],
+            ped_seed,
         ]
     else:
-        full_seed = build_expressive_seed(cov_cont, total_len, style_id=style_id)
+        full_seed = build_expressive_seed(cov_cont, total_len, style_id=style_id, genre=active_genre)
         if dual_voice_velocity:
             full_seed[4] = [_clamp(0.55 * full_seed[2][i] + 0.12 * cov_cont[7][i], -1.0, 1.0) for i in range(total_len)]
     model = forecaster if forecaster is not None else load_timestral_forecaster(model_id, device=device)
@@ -1217,9 +1315,18 @@ def generate_timestral_curves(
         harm_chg = cov_cont[16]
         cc64_curve = []
         for i, v in enumerate(raw_ch6):
-            p = _clamp(0.52 + 1.45 * (v - 0.50), 0.0, 0.96)
-            if harm_chg[i] > 0.55 and p < 0.62:
-                p = min(p, 0.22)
+            if active_genre == "baroque":
+                p = _clamp(v, 0.0, 0.90)
+                if harm_chg[i] > 0.50:
+                    p = min(p, 0.10)
+            elif active_genre == "classical":
+                p = _clamp(0.42 + 1.25 * (v - 0.45), 0.0, 0.92)
+                if harm_chg[i] > 0.55 and p < 0.60:
+                    p = min(p, 0.16)
+            else:
+                p = _clamp(0.52 + 1.45 * (v - 0.50), 0.0, 0.96)
+                if harm_chg[i] > 0.55 and p < 0.62:
+                    p = min(p, 0.22)
             cc64_curve.append(p)
         cc_off = [_clamp(v * 16.0 * clamped_strength, -22.0, 22.0) for v in smoothed[2]]
     else:

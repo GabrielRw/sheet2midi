@@ -29,15 +29,18 @@ from sheet2midi.realize.performance import realize_score
 from sheet2midi.realize.timeline import build_play_notes, unroll_part_measures
 from sheet2midi.realize.timestral_curves import (
     DEFAULT_STYLE_PROFILE,
+    GENRE_IDS,
+    GENRE_NAMES,
     V2_CHANNEL_SCALES,
     V2_TARGET_CHANNEL_NAMES,
+    encode_genre_binary_channels,
     extract_score_covariates,
     extract_v2_covariates,
     generate_timestral_curves,
     load_timestral_forecaster,
     resolve_timestral_model_id,
 )
-from sheet2midi.train.finetune_timestral import musical_pinball_smoothness_loss
+from sheet2midi.train.finetune_timestral import _forward_batch, musical_pinball_smoothness_loss
 from sheet2midi.schema import Measure, NoteEvent, Part, Pitch, ScoreIR, SlurSpan, TimeSignature
 from sheet2midi.verify.validator import validate_score
 
@@ -607,6 +610,125 @@ class TestMistralAndTimestral(unittest.TestCase):
         lh = sorted([n for n in v2_perf.tracks[0].notes if n.tick_on >= 7500 and n.pitch < 60], key=lambda n: n.tick_on)
         for rh_n, lh_n in zip(rh, lh):
             self.assertEqual(rh_n.tick_on, lh_n.tick_on)
+
+    def test_genre_binary_encoding_revin_safe_and_phase_locked(self) -> None:
+        self.assertEqual(GENRE_NAMES, ("baroque", "classical", "romantic", "impressionist"))
+        self.assertEqual(len(GENRE_IDS), 4)
+        multisets = set()
+        for g in GENRE_NAMES:
+            rows = encode_genre_binary_channels(g, 128)
+            self.assertEqual(len(rows), 4)
+            for r in rows:
+                self.assertEqual(len(r), 128)
+                self.assertTrue(set(r).issubset({0.0, 1.0}))
+            # Unique multiset invariant to variate row permutation
+            multisets.add(tuple(sorted(tuple(r) for r in rows)))
+            # Phase locked across patch_size=32, train_stride=24, infer_stride=16
+            base_patch = tuple(tuple(r[0:32]) for r in rows)
+            for offset in (16, 24, 32, 48, 64, 96):
+                self.assertEqual(tuple(tuple(r[offset:offset + 32]) for r in rows), base_patch)
+        self.assertEqual(len(multisets), 4)
+
+        try:
+            import torch
+            from timestral.model import instance_norm_stats
+        except ImportError:
+            self.skipTest("timestral or torch not installed")
+
+        for g in GENRE_NAMES:
+            t = torch.tensor(encode_genre_binary_channels(g, 128), dtype=torch.float32)
+            obs = torch.ones_like(t, dtype=torch.bool)
+            loc, scale, is_binary = instance_norm_stats(t, obs, minimum_scale=1e-6)
+            self.assertTrue(bool(is_binary.all().item()), f"{g} failed is_binary")
+            self.assertTrue(bool((loc == 0.0).all().item()), f"{g} changed loc")
+            self.assertTrue(bool((scale == 1.0).all().item()), f"{g} changed scale")
+
+    def test_extract_v2_covariates_genre_and_context_zero_aug(self) -> None:
+        score = _make_piano_two_staff_score()
+        part = score.parts[0]
+        unrolled = unroll_part_measures(part.measures)
+        play_notes, slur_spans = build_play_notes(part, unrolled)
+        planner = DynamicCurvePlanner(part, unrolled)
+        cov_b, _ = extract_v2_covariates(play_notes, slur_spans, planner, 100.0, Fraction(16), genre="baroque")
+        cov_r, _ = extract_v2_covariates(play_notes, slur_spans, planner, 100.0, Fraction(16), genre="romantic")
+        self.assertEqual(len(cov_b), 22)
+        self.assertEqual(len(cov_r), 22)
+        for ch_idx in range(18, 22):
+            self.assertTrue(set(cov_b[ch_idx]).issubset({0.0, 1.0}))
+            self.assertTrue(set(cov_r[ch_idx]).issubset({0.0, 1.0}))
+        self.assertNotEqual(cov_b[18:22], cov_r[18:22])
+        # Legacy path still writes style_profile when genre is None
+        cov_leg, _ = extract_v2_covariates(
+            play_notes, slur_spans, planner, 100.0, Fraction(16), style_profile=(1.2, 0.9, 0.5, 0.8)
+        )
+        self.assertAlmostEqual(cov_leg[18][0], 1.2)
+
+        # Confirm realize_score forwards curve_genre without error
+        perf = realize_score(
+            score,
+            ppq=960,
+            default_bpm=100.0,
+            curve_model="timestral-5m",
+            curve_strength=1.0,
+            curve_init_context=4,
+            curve_forecaster=_FakeV2Forecaster(),
+            curve_piano_v2=True,
+            curve_use_learned_pedal=True,
+            curve_genre="baroque",
+            curve_hand_asynchrony=0.0,
+        )
+        self.assertEqual(verify_midi(parse_midi(write_midi(perf))), [])
+
+        # Confirm context_zero_prob=1.0 passes zeroed channels 0..5 and 0.5 on channel 6
+        try:
+            import random as _rnd
+            import torch
+        except ImportError:
+            self.skipTest("torch not installed")
+        captured: dict[str, object] = {}
+
+        class _MockModel:
+            def predict_block(self, rows, mask, group_ids, horizon_patches, **kwargs):
+                captured["rows"] = rows.detach().clone()
+                return torch.zeros(rows.shape[0], horizon_patches * 4, 3)
+
+        class _MockForecaster:
+            patch_size = 4
+            max_context = 32
+            median_index = 1
+            config = type("Cfg", (), {"block_size": 8})()
+            model = _MockModel()
+
+            def _encoding_target(self, ctx, obs_mask):
+                return ctx[:, :1, :]
+
+            def _encode_categorical(self, cat_known, enc_target):
+                return None
+
+            def _assemble_rows(self, ctx, obs_mask, pred_len, past_cov, all_known):
+                rows = torch.cat([ctx, all_known[:, :, :ctx.shape[-1]]], dim=1)
+                mask = torch.ones_like(rows, dtype=torch.bool)
+                role_ids = torch.zeros(rows.shape[0] * rows.shape[1], dtype=torch.long)
+                return rows, mask, role_ids, None, None, ctx.shape[1]
+
+        sample = {
+            "context": [[0.2] * 8 for _ in range(7)],
+            "target": [[0.0] * 4 for _ in range(7)],
+            "known_covariates": [[0.0] * 12 for _ in range(22)],
+            "categorical_known_covariates": [[0] * 12 for _ in range(4)],
+        }
+        _forward_batch(
+            torch,
+            _MockForecaster(),
+            [sample],
+            "cpu",
+            context_noise=0.0,
+            rng=_rnd.Random(0),
+            context_zero_prob=1.0,
+        )
+        r = captured["rows"]
+        self.assertTrue(bool((r[:6] == 0.0).all().item()))
+        self.assertTrue(bool((r[6] == 0.5).all().item()))
 
     def test_cli_doctor_and_repair_missing_key(self) -> None:
         buf = io.StringIO()

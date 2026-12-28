@@ -541,6 +541,7 @@ def realize_score(
     curve_phrase_intensity: float = 0.0,
     curve_hand_asynchrony: float = 1.0,
     curve_use_learned_pedal: bool = False,
+    curve_genre: str | None = None,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
     if not score.parts:
@@ -639,6 +640,7 @@ def realize_score(
                 style_profile=curve_style_profile,
                 phrase_intensity=curve_phrase_intensity,
                 hand_asynchrony_scale=curve_hand_asynchrony,
+                genre=curve_genre,
             )
             if idx == 0 and curve_plan.use_tempo_rubato:
                 tempo_map.apply_rubato_curve(curve_plan.tempo_rubato_multipliers())

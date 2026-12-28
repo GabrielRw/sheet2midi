@@ -165,6 +165,7 @@ def _forward_batch(
     context_noise: float = 0.0,
     rng: random.Random | None = None,
     style_cov_dropout: float = 0.0,
+    context_zero_prob: float = 0.0,
 ) -> tuple[Any, Any]:
     ctx = _to_float_tensor(torch, [r["context"] for r in batch_rows], device)
     tgt = _to_float_tensor(torch, [r["target"] for r in batch_rows], device)
@@ -188,6 +189,13 @@ def _forward_batch(
     cat_known = _to_float_tensor(torch, cat_raw, device)
 
     obs_mask = ~torch.isnan(ctx)
+    if context_zero_prob > 0.0 and rng is not None:
+        n_ch = int(ctx.shape[1])
+        for bi in range(int(ctx.shape[0])):
+            if rng.random() < context_zero_prob:
+                ctx[bi].zero_()
+                if n_ch >= 7:
+                    ctx[bi, 6, :] = 0.5
     if context_noise > 0.0:
         n_ch = int(ctx.shape[1])
         base_scales = V2_CHANNEL_SCALES if n_ch == 7 else CHANNEL_SCALES
@@ -299,6 +307,8 @@ def finetune_timestral(
     style_dropout: float = 0.15,
     style_cov_dropout: float = 0.0,
     context_noise: float = 0.03,
+    context_zero_prob: float = 0.0,
+    freeze_early_blocks: int = 0,
     warmup_epochs: int = 1,
     patience: int = 4,
     max_grad_norm: float = 1.0,
@@ -319,6 +329,21 @@ def finetune_timestral(
     resolved_model = resolve_timestral_model_id(base_model)
     forecaster = TimestralForecaster.from_pretrained(resolved_model, device=resolved_device)
     model = forecaster.model
+    if freeze_early_blocks > 0:
+        for param in model.representation.parameters():
+            param.requires_grad = False
+        n_freeze = min(int(freeze_early_blocks), len(model.transformer.layers))
+        for layer in model.transformer.layers[:n_freeze]:
+            for param in layer.parameters():
+                param.requires_grad = False
+    trainable_params = [p for p in model.parameters() if p.requires_grad]
+    total_param_count = sum(p.numel() for p in model.parameters())
+    trainable_param_count = sum(p.numel() for p in trainable_params)
+    if freeze_early_blocks > 0:
+        print(
+            f"Selective freeze: froze representation + {min(int(freeze_early_blocks), len(model.transformer.layers))} "
+            f"early blocks ({trainable_param_count}/{total_param_count} trainable params)"
+        )
     q_levels = tuple(forecaster.quantile_levels)
 
     # Group batches by (context_len, horizon_len) so tensors stack cleanly
@@ -361,7 +386,7 @@ def finetune_timestral(
         return sum(losses) / max(1, len(losses))
 
     initial_val_loss = eval_loss()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    optimizer = torch.optim.AdamW(trainable_params, lr=lr, weight_decay=weight_decay)
     total_ep = max(1, epochs)
     warm_ep = max(0, min(total_ep - 1, int(warmup_epochs)))
 
@@ -396,6 +421,7 @@ def finetune_timestral(
                 context_noise=context_noise,
                 rng=rng,
                 style_cov_dropout=style_cov_dropout,
+                context_zero_prob=context_zero_prob,
             )
             loss = musical_pinball_smoothness_loss(
                 pred_q,
@@ -406,7 +432,7 @@ def finetune_timestral(
                 slope_weight=slope_weight,
             )
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
+            torch.nn.utils.clip_grad_norm_(trainable_params, max_grad_norm)
             optimizer.step()
             train_losses.append(float(loss.item()))
         cur_lr = float(optimizer.param_groups[0]["lr"])
@@ -443,6 +469,10 @@ def finetune_timestral(
         "epochs_run": len(history),
         "best_epoch": best_epoch,
         "context_noise": context_noise,
+        "context_zero_prob": context_zero_prob,
+        "freeze_early_blocks": freeze_early_blocks,
+        "trainable_params": trainable_param_count,
+        "total_params": total_param_count,
         "std_weight": std_weight,
         "slope_weight": slope_weight,
         "style_cov_dropout": style_cov_dropout,
