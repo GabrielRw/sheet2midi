@@ -44,7 +44,7 @@
     },
     {
       "file": "examples/piano_polyphonic.musicxml",
-      "sha256": "f240620f97e02a6cc2966e6cb6aa9e3d2b04e306d956982d115a1247f438699d",
+      "sha256": "3868b6d2d17a0da68b713f9d3d5878d4181f7794aea45ef95c26ba67a4b1e188",
       "total_notes": 28,
       "unclosed_notes": 0,
       "duration_seconds": 12.2,
@@ -69,8 +69,8 @@
           "note_count": 28,
           "pitch_min": 48,
           "pitch_max": 79,
-          "velocity_min": 68,
-          "velocity_max": 108,
+          "velocity_min": 66,
+          "velocity_max": 112,
           "cc_counts": {
             "7": 1,
             "10": 1,

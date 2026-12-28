@@ -657,6 +657,69 @@ class TestTrainingPipeline(unittest.TestCase):
         self.assertTrue(lh_bar1, "Expected left hand bar 1 note")
         self.assertLessEqual(lh_bar1[0].velocity, 58, lh_bar1)
 
+    def test_piano_unison_dedup_chord_voicing_and_hairpin_relaxation(self) -> None:
+        from sheet2midi.schema import DynamicMark, HairpinSpan
+
+        score = ScoreIR(
+            title="Piano Voicing And Unisons",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Piano",
+                    instrument="piano",
+                    staves=2,
+                    measures=[
+                        Measure(
+                            number=1,
+                            time_signature=TimeSignature(4, 4),
+                            events=[
+                                # Two simultaneous F2 unison strikes across voices (different durations)
+                                NoteEvent("v2_f2", "2", 2, Fraction(0), Fraction(2), [Pitch.from_name("F2")]),
+                                NoteEvent("v3_f2", "3", 2, Fraction(0), Fraction(4), [Pitch.from_name("F2")]),
+                                # 5 note chord on beat 1 (C3, G3, C4, E4, A5)
+                                NoteEvent("v1_sop", "1", 1, Fraction(2), Fraction(2), [Pitch.from_name("A5")]),
+                                NoteEvent("v1_in1", "1", 1, Fraction(2), Fraction(2), [Pitch.from_name("E4")]),
+                                NoteEvent("v2_in2", "2", 2, Fraction(2), Fraction(2), [Pitch.from_name("C4")]),
+                                NoteEvent("v2_in3", "2", 2, Fraction(2), Fraction(2), [Pitch.from_name("G3")]),
+                                NoteEvent("v2_bas", "2", 2, Fraction(2), Fraction(2), [Pitch.from_name("C3")]),
+                            ],
+                        ),
+                        Measure(
+                            number=2,
+                            events=[NoteEvent("r2", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("F4")])],
+                        ),
+                        Measure(
+                            number=3,
+                            events=[NoteEvent("r3", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("F4")])],
+                        ),
+                    ],
+                    dynamics=[DynamicMark(1, Fraction(0), "p", staff=1)],
+                    hairpins=[HairpinSpan(1, Fraction(0), 1, Fraction(2), kind="cresc", staff=1)],
+                )
+            ],
+        )
+        perf = realize_score(score, ppq=960, default_bpm=64.0)
+        # Simultaneous unison F2 (41) at tick 0 must collapse to exactly 1 note with the longer 4 quarter duration
+        f2_at_0 = [n for n in perf.tracks[0].notes if n.tick_on == 0 and n.pitch == 41]
+        self.assertEqual(len(f2_at_0), 1, f2_at_0)
+        self.assertGreaterEqual(f2_at_0[0].tick_off, 3500)
+
+        # 5 note chord at beat 3 (tick 1920): soprano (A5=81) must lead inner voices by >= 12 velocity units
+        chord_notes = [n for n in perf.tracks[0].notes if n.tick_on == 1920]
+        self.assertEqual(len(chord_notes), 5, chord_notes)
+        sop = max(chord_notes, key=lambda n: n.pitch)
+        inners = [n for n in chord_notes if 48 < n.pitch < sop.pitch]
+        for inn in inners:
+            self.assertGreaterEqual(sop.velocity - inn.velocity, 12, (sop, inn))
+
+        # Unanchored crescendo hairpin ending at q=2 must relax back toward p (2.0) by q=7
+        unr = unroll_part_measures(score.parts[0].measures)
+        planner = DynamicCurvePlanner(score.parts[0], unr, default_dynamic="mf")
+        lvl_peak = planner.level_at(Fraction(2))
+        lvl_after = planner.level_at(Fraction(7))
+        self.assertGreater(lvl_peak, 3.0)
+        self.assertLessEqual(lvl_after, 2.05)
+
     def test_satie_gymnopedie_1_validates_and_realizes(self) -> None:
         from sheet2midi.verify.validator import validate_score
 
@@ -728,6 +791,8 @@ class TestTrainingPipeline(unittest.TestCase):
             curve_model="timestral-5m",
             curve_strength=0.75,
             curve_style_id=1,
+            curve_anchor=0.35,
+            curve_init_context=12,
             curve_forecaster=fake,
         )
         expr = realize_score(
@@ -751,9 +816,12 @@ class TestTrainingPipeline(unittest.TestCase):
         expr_cc64 = sum(1 for cc in expr.tracks[0].ccs if cc.controller == 64)
         self.assertEqual(expr_cc64, base_cc64)
 
+        base_vels = [n.velocity for n in base.tracks[0].notes]
         q50_vels = [n.velocity for n in q50.tracks[0].notes]
         expr_vels = [n.velocity for n in expr.tracks[0].notes]
-        self.assertGreater(max(expr_vels) - min(expr_vels), max(q50_vels) - min(q50_vels))
+        q50_dev = sum(abs(a - b) for a, b in zip(q50_vels, base_vels))
+        expr_dev = sum(abs(a - b) for a, b in zip(expr_vels, base_vels))
+        self.assertGreater(expr_dev, q50_dev)
         self.assertGreater(len(expr.tempo_events), 5)
         dur_ratio = expr.duration_seconds / max(0.1, base.duration_seconds)
         self.assertLessEqual(abs(dur_ratio - 1.0), 0.05)

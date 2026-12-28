@@ -96,8 +96,8 @@ class DynamicCurvePlanner:
         self._mark_qs: list[Fraction] = [m[0] for m in self._marks]
         self._spike_qs: list[Fraction] = [s[0] for s in self._spikes]
 
-        # Hairpin ramps: (start_q, end_q, start_lvl, end_lvl)
-        self._ramps: list[tuple[Fraction, Fraction, float, float]] = []
+        # Hairpin ramps: (start_q, end_q, start_lvl, end_lvl, anchored)
+        self._ramps: list[tuple[Fraction, Fraction, float, float, bool]] = []
         covered_starts: set[Fraction] = set()
         for hp in part.hairpins:
             if staff is not None and hp.staff is not None and hp.staff != staff:
@@ -121,11 +121,14 @@ class DynamicCurvePlanner:
                 start_lvl = self._base_level_at(s_q)
                 is_dim = hp.kind.lower().startswith(("dim", "dec"))
                 # Look for an explicit dynamic right near e_q
-                target_lvl = self._explicit_level_near(e_q, Fraction(1, 2))
-                if target_lvl is None:
-                    delta = -1.8 if is_dim else 1.8
+                explicit_target = self._explicit_level_near(e_q, Fraction(1, 2))
+                anchored = explicit_target is not None
+                if explicit_target is None:
+                    delta = -1.35 if is_dim else 1.35
                     target_lvl = max(0.0, min(7.0, start_lvl + delta))
-                self._ramps.append((s_q, e_q, start_lvl, target_lvl))
+                else:
+                    target_lvl = explicit_target
+                self._ramps.append((s_q, e_q, start_lvl, target_lvl, anchored))
 
         # Expression text ramps (cresc., dim., decresc., morendo, smorz.)
         for ex in part.expressions:
@@ -143,13 +146,14 @@ class DynamicCurvePlanner:
                     None,
                 )
                 start_lvl = self._base_level_at(s_q)
+                anchored = next_mark is not None
                 if next_mark is not None:
                     e_q, target_lvl = next_mark
                 else:
                     e_q = s_q + Fraction(4)
-                    delta = -1.8 if is_dim else 1.8
+                    delta = -1.35 if is_dim else 1.35
                     target_lvl = max(0.0, min(7.0, start_lvl + delta))
-                self._ramps.append((s_q, e_q, start_lvl, target_lvl))
+                self._ramps.append((s_q, e_q, start_lvl, target_lvl, anchored))
 
         self._ramps.sort(key=lambda r: r[0])
 
@@ -190,23 +194,28 @@ class DynamicCurvePlanner:
     def level_at(self, q: Fraction) -> float:
         """Compute continuous dynamic level 0..7 at global quarter offset q."""
         # Check active hairpin/expression ramps first
-        for s_q, e_q, s_lvl, e_lvl in self._ramps:
+        for s_q, e_q, s_lvl, e_lvl, _ in self._ramps:
             if s_q <= q <= e_q and e_q > s_q:
                 frac = float(q - s_q) / float(e_q - s_q)
                 return max(0.0, min(7.0, s_lvl + (e_lvl - s_lvl) * frac))
 
-        # Check if we are in the post ramp hold region before the next explicit mark
-        lvl = self._base_level_at(q)
+        # Hold anchored ramps, relax unanchored swells back toward the ambient dynamic
+        base_lvl = self._base_level_at(q)
+        lvl = base_lvl
         idx = bisect.bisect_right(self._mark_qs, q) - 1
         last_mark_q = self._mark_qs[idx] if idx >= 0 else Fraction(-1)
-        for s_q, e_q, _, e_lvl in self._ramps:
+        for s_q, e_q, _, e_lvl, anchored in self._ramps:
             if e_q < q and e_q >= last_mark_q:
-                lvl = e_lvl
+                if anchored:
+                    lvl = e_lvl
+                else:
+                    decay = min(1.0, max(0.0, float(q - (e_q + Fraction(1))) / 4.0))
+                    lvl = e_lvl + (base_lvl - e_lvl) * decay
         return max(0.0, min(7.0, lvl))
 
     def has_dynamic_change_in(self, start_q: Fraction, end_q: Fraction) -> bool:
         """Return True if a hairpin, fp, or dynamic mark falls inside [start_q, end_q]."""
-        for s_q, e_q, _, _ in self._ramps:
+        for s_q, e_q, _, _, _ in self._ramps:
             if s_q <= end_q and e_q >= start_q:
                 return True
         for fp_q in self._fp_points:

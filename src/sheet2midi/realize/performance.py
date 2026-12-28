@@ -223,7 +223,7 @@ def _realize_part(
         if "arpeggio" in pn.ornaments:
             arp_groups.setdefault((pn.voice, pn.staff, pn.onset), []).append(pn)
 
-    # Enable polyphonic piano voicing and subtle chord micro roll only when humanized curve mode is active
+    # Enable staff melody weighting and subtle chord micro roll when humanized curve mode is active
     piano_human_active = (
         curve_plan is not None
         and profile.supports_pedal
@@ -234,12 +234,13 @@ def _realize_part(
             or curve_plan.quantile_boost > 0.0
         )
     )
+    # Always compute unique sorted pitches per onset for polyphonic piano chord voicing (baseline and Timestral)
     onset_pitches: dict[Fraction, list[int]] = {}
-    if piano_human_active:
+    if profile.supports_pedal:
         raw_groups: dict[Fraction, list[int]] = {}
         for pn in play_notes:
             raw_groups.setdefault(pn.onset, []).append(pn.pitch.midi)
-        onset_pitches = {on_q: sorted(ps) for on_q, ps in raw_groups.items()}
+        onset_pitches = {on_q: sorted(set(ps)) for on_q, ps in raw_groups.items()}
 
     for pn in play_notes:
         if pn.id in skip_ids:
@@ -254,7 +255,10 @@ def _realize_part(
         base_vel = level_to_velocity(vel_lvl)
         gate, vel_delta = _articulation_shape(pn.articulations, profile.default_gate)
         arts_low = {a.lower() for a in pn.articulations}
-        if pn.slurred_from_prev and "accent" not in arts_low and "marcato" not in arts_low:
+        p_group = onset_pitches.get(onset_q, [pn.pitch.midi]) if profile.supports_pedal else [pn.pitch.midi]
+        n_voices = len(p_group)
+        is_top_of_big_chord = profile.supports_pedal and n_voices >= 3 and pn.pitch.midi == p_group[-1]
+        if pn.slurred_from_prev and "accent" not in arts_low and "marcato" not in arts_low and not is_top_of_big_chord:
             vel_delta -= 4
         if curve_plan is not None:
             raw_v = curve_plan.velocity_delta_at(onset_q)
@@ -262,15 +266,16 @@ def _realize_part(
                 vel_delta += round(1.20 * raw_v) if pn.staff == 1 else round(0.50 * raw_v)
             else:
                 vel_delta += raw_v
-        if piano_human_active:
-            p_group = onset_pitches.get(onset_q, [pn.pitch.midi])
-            if len(p_group) >= 2 or part.staves >= 2:
-                if pn.staff >= 2:
-                    vel_delta -= 7
-                elif pn.pitch.midi == p_group[-1]:
-                    vel_delta += 6
-                else:
-                    vel_delta -= 4
+        if profile.supports_pedal and n_voices >= 2:
+            chord_cushion = max(0, (n_voices - 2) * 3)
+            if pn.pitch.midi == p_group[-1]:
+                vel_delta += 4 if (part.staves >= 2 and pn.staff == 1) else 3
+            elif n_voices >= 3 and pn.pitch.midi == p_group[0]:
+                vel_delta -= 5 + chord_cushion
+            elif n_voices >= 3:
+                vel_delta -= 8 + chord_cushion
+            else:
+                vel_delta -= 7 if pn.staff >= 2 else 6
 
         # Optional keyswitch before note onset
         if profile.keyswitches:
@@ -435,6 +440,24 @@ def _realize_part(
                     if abs(cc_val - last_cc.get(cc_num, -10)) >= 2:
                         track.ccs.append(RealizedCC(tick=tick, channel=channel, controller=cc_num, value=cc_val))
                         last_cc[cc_num] = cc_val
+
+    # Deduplicate simultaneous unison piano pitches so multi voice scores never double fire one key
+    if profile.supports_pedal and len(track.notes) > 1:
+        ordered = sorted(track.notes, key=lambda n: (n.tick_on, n.pitch, -n.velocity, -n.tick_off))
+        deduped: list[RealizedNote] = []
+        for note in ordered:
+            merged = False
+            for prev in reversed(deduped):
+                if note.tick_on - prev.tick_on > 4:
+                    break
+                if prev.pitch == note.pitch and prev.channel == note.channel:
+                    prev.tick_off = max(prev.tick_off, note.tick_off)
+                    prev.velocity = max(prev.velocity, note.velocity)
+                    merged = True
+                    break
+            if not merged:
+                deduped.append(note)
+        track.notes = deduped
 
     return track
 
