@@ -86,14 +86,33 @@
           </select>
         </div>
 
-        <div class="field">
-          <div class="field-row">
-            <label for="humanize-range">Humanize expression</label>
-            <span id="humanize-value" class="mono-value">0.15</span>
+        <div id="piano-controls" class="piano-controls" hidden>
+          <div class="piano-controls-head">
+            <span>Piano Expression &amp; Pedal</span>
+            <span class="badge">Piano only</span>
           </div>
-          <input id="humanize-range" type="range" min="0" max="1" step="0.05" value="0.15" />
-          <span class="hint">Adds subtle musical micro timing and velocity variation</span>
+
+          <label class="toggle-field" for="piano-pedal-toggle">
+            <input id="piano-pedal-toggle" type="checkbox" checked />
+            <span>
+              <strong>Sustain pedal (syncopated lag CC64)</strong>
+              <span class="hint">Uses written pedals with syncopated lag (+24ms lift, +70ms catch) or adds harmony aware pedals automatically.</span>
+            </span>
+          </label>
+
+          <div class="field" style="margin-bottom: 0;">
+            <div class="field-row">
+              <label for="humanize-range">Piano humanize</label>
+              <span id="humanize-value" class="mono-value">0.25</span>
+            </div>
+            <input id="humanize-range" type="range" min="0" max="1" step="0.05" value="0.25" />
+            <span class="hint">Warm left hand sustain, subtle chord micro roll, and natural micro timing (piano only).</span>
+          </div>
         </div>
+
+        <p id="piano-only-note" class="hint piano-note">
+          Piano only controls appear automatically when a piano score or piano profile is selected.
+        </p>
 
         <div class="field">
           <label for="bpm-input">Fallback tempo (BPM, optional)</label>
@@ -161,9 +180,12 @@
             </div>
           </div>
         </div>
-        <p class="hint player-note">
-          Built in WebAudio preview honors tempo changes, velocities, and sustain pedal (CC64).
-        </p>
+        <div class="player-meta-row">
+          <p class="hint player-note">
+            Built in WebAudio preview honors tempo changes, velocities, and sustain pedal (CC64).
+          </p>
+          <span id="pedal-badge" class="status-pill status-idle" hidden></span>
+        </div>
       </div>
 
       <div class="card engraving-card">
