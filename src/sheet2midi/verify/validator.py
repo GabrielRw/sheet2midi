@@ -390,4 +390,38 @@ def validate_score(score: ScoreIR) -> ValidationReport:
         "pitched_notes": total_pitched,
         "duplicate_measures": duplicate_measures,
     }
+
+    omr_conf = (score.source or {}).get("omr_confidence") if isinstance(score.source, dict) else None
+    if isinstance(omr_conf, dict) and isinstance(omr_conf.get("measures"), list):
+        primary_pid = score.parts[0].id if score.parts else "P1"
+        low_conf_count = 0
+        for entry in omr_conf["measures"]:
+            if not isinstance(entry, dict):
+                continue
+            reasons = entry.get("flagged_reasons") or []
+            if not reasons:
+                continue
+            m_num = entry.get("measure")
+            if not isinstance(m_num, int):
+                continue
+            low_conf_count += 1
+            reason_str = ", ".join(str(r) for r in reasons)
+            hints: list[str] = []
+            for tok in (entry.get("uncertain_tokens") or [])[:3]:
+                if not isinstance(tok, dict):
+                    continue
+                p1 = tok.get("pitch", "?")
+                p2 = tok.get("top2_pitch", "?")
+                l1 = tok.get("lift", "_")
+                l2 = tok.get("top2_lift", "_")
+                hints.append(f"{p1}{'' if l1 in ('_', '.') else l1} vs {p2}{'' if l2 in ('_', '.') else l2}")
+            hint_str = f" ({'; '.join(hints)})" if hints else ""
+            msg = (
+                f"OMR uncertain [{reason_str}]: m{m_num} "
+                f"min_pitch_margin={entry.get('min_pitch_margin')} "
+                f"min_lift_margin={entry.get('min_lift_margin')}{hint_str}"
+            )
+            issues.append(ValidationIssue("warning", "OMR_LOW_CONFIDENCE", msg, f"{primary_pid}:m{m_num}"))
+        stats["omr_low_confidence_measures"] = low_conf_count
+
     return ValidationReport(issues=issues, stats=stats)

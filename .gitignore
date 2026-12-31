@@ -19,3 +19,10 @@ venv/
 *.midi
 *.wav
 .omr_work/
+
+# Model weight checkpoints (keep metrics JSON tracked)
+*.safetensors
+*.pth
+*.ckpt
+*.onnx
+checkpoints/*/config.json

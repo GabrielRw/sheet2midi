@@ -182,9 +182,29 @@ def _cmd_render_pdf(args: argparse.Namespace) -> int:
 
 def _cmd_omr(args: argparse.Namespace) -> int:
     work = Path(args.output).parent / ".omr_work" / Path(args.input).stem
-    score = run_omr(args.input, work, backend=args.backend, dpi=args.dpi)
+    score = run_omr(
+        args.input,
+        work,
+        backend=args.backend,
+        dpi=args.dpi,
+        confidence=not args.no_confidence,
+        adaptive_slice=bool(args.slice and not args.no_slice),
+        solo_mode=bool(args.solo),
+        preprocess=bool(args.preprocess),
+    )
     out_path = score.save_json(args.output)
+    omr_conf = (score.source or {}).get("omr_confidence") if isinstance(score.source, dict) else None
+    if args.confidence_report and isinstance(omr_conf, dict):
+        rep_path = Path(args.confidence_report)
+        rep_path.parent.mkdir(parents=True, exist_ok=True)
+        rep_path.write_text(json.dumps(omr_conf, indent=2) + "\n", encoding="utf-8")
     print(f"Saved OMR ScoreIR to {out_path}")
+    if isinstance(omr_conf, dict):
+        diag = omr_conf.get("diagnostics") or {}
+        print(
+            f"Flagged {omr_conf.get('flagged_measure_count', 0)}/{omr_conf.get('total_measures', 0)} "
+            f"measures for low OMR confidence; sliced {diag.get('sliced_staves', 0)} dense staves."
+        )
     return 0
 
 
@@ -220,8 +240,13 @@ def _cmd_repair(args: argparse.Namespace) -> int:
     explicit_range = _parse_measure_range(args.measure_range)
     measure_ranges = [explicit_range] * len(images) if explicit_range else None
 
+    always_diff = bool(args.always_visual_diff)
+    use_visual_diff = bool(args.visual_diff or always_diff)
+    use_audit_warnings = bool(args.audit_warnings or always_diff)
+    strips_per_call = 1 if (always_diff and args.strips_per_call is None) else (args.strips_per_call or 4)
+
     diff_images: list[Path] | None = None
-    if args.visual_diff:
+    if use_visual_diff:
         diff_dir = Path(args.output).parent / ".visual_diff"
         diff_dir.mkdir(parents=True, exist_ok=True)
         ranges = measure_ranges or infer_system_measure_ranges(score, len(images))
@@ -242,16 +267,16 @@ def _cmd_repair(args: argparse.Namespace) -> int:
             diff_images = built
 
     provider = args.provider or "mistral"
-    if provider == "mistral" and not diff_images and explicit_range is None and not args.audit_warnings:
+    if provider == "mistral" and not diff_images and explicit_range is None and not use_audit_warnings:
         repaired, summary = repair_score_with_mistral(
             score,
             images,
             model=args.model or DEFAULT_MISTRAL_VISION_MODEL,
             api_key=args.api_key,
             measure_ranges=measure_ranges,
-            audit_warnings=bool(args.audit_warnings),
+            audit_warnings=use_audit_warnings,
             max_passes=args.max_passes,
-            strips_per_call=args.strips_per_call,
+            strips_per_call=strips_per_call,
         )
     else:
         repaired, summary = repair_score_with_vision(
@@ -262,9 +287,10 @@ def _cmd_repair(args: argparse.Namespace) -> int:
             api_key=args.api_key,
             measure_ranges=measure_ranges,
             visual_diff_images=diff_images,
-            audit_warnings=bool(args.audit_warnings),
+            audit_warnings=use_audit_warnings,
+            audit_all_strips=always_diff,
             max_passes=args.max_passes,
-            strips_per_call=args.strips_per_call,
+            strips_per_call=strips_per_call,
         )
     out_path = repaired.save_json(args.output)
     if args.save_patch:
@@ -691,9 +717,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep.add_argument("--measure-range", default=None, help="Optional explicit measure range START:END (e.g. 58:67).")
     p_rep.add_argument("--audit-warnings", action="store_true", help="Continue auditing measures flagged by validator warnings even when BEAT_SUM passes.")
     p_rep.add_argument("--visual-diff", action="store_true", help="Export draft MEI/SVG and build stacked original vs draft comparison strips when possible.")
+    p_rep.add_argument("--always-visual-diff", action="store_true", help="Always run stacked visual diff across every strip on pass 1 (implies --visual-diff and --audit-warnings).")
     p_rep.add_argument("--save-patch", default=None, help="Optional path to save merged patch JSON.")
     p_rep.add_argument("--max-passes", type=int, default=2, help="Maximum Vision repair passes (default 2).")
-    p_rep.add_argument("--strips-per-call", type=int, default=4, help="Images sent per Vision API call (default 4).")
+    p_rep.add_argument("--strips-per-call", type=int, default=None, help="Images sent per Vision API call (default 4, or 1 with --always-visual-diff).")
     p_rep.add_argument("--json", action="store_true", help="Emit JSON summary to stdout.")
     p_rep.set_defaults(func=_cmd_repair)
 
@@ -709,6 +736,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_omr.add_argument("-o", "--output", required=True, help="Output ScoreIR JSON path.")
     p_omr.add_argument("--backend", default="auto", help="OMR backend (auto, homr, audiveris).")
     p_omr.add_argument("--dpi", type=int, default=300, help="Render DPI for PDF input.")
+    p_omr.add_argument("--no-confidence", action="store_true", help="Disable homr logit confidence extraction.")
+    p_omr.add_argument("--slice", action="store_true", help="Enable experimental adaptive overlapping staff crop slicing.")
+    p_omr.add_argument("--no-slice", action="store_true", help="Disable adaptive overlapping staff crop slicing.")
+    p_omr.add_argument("--solo", action="store_true", help="Enable solo part protection against Ossia/grandstaff misclassification.")
+    p_omr.add_argument("--preprocess", action="store_true", help="Enhance scan contrast and sharpness before OMR.")
+    p_omr.add_argument("--confidence-report", default=None, help="Optional path to save OMR confidence diagnostics JSON.")
     p_omr.set_defaults(func=_cmd_omr)
 
     p_doc = sub.add_parser("doctor", help="Check installed Python extras, OMR engines, and audio tools.")

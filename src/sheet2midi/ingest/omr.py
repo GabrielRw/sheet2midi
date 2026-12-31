@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Union
@@ -22,6 +23,7 @@ from ..schema import (
     TimeSignature,
     to_fraction,
 )
+from .homr_instrumented import is_homr_python_available, run_homr_with_diagnostics
 from .musicxml import load_musicxml
 from .pdf_render import render_pdf_pages
 
@@ -41,26 +43,41 @@ class OMRBackend(ABC):
 class HomrBackend(OMRBackend):
     name = "homr"
 
+    def _exe(self) -> str | None:
+        found = shutil.which("homr")
+        if found:
+            return found
+        # Do not resolve() sys.executable: venv python is often a symlink to the base interpreter
+        venv_bin = Path(sys.executable).parent / "homr"
+        if venv_bin.is_file():
+            return str(venv_bin)
+        return None
+
     def is_available(self) -> bool:
-        return shutil.which("homr") is not None
+        return self._exe() is not None
 
     def recognize_pages(self, image_paths: list[Path], out_dir: Path) -> list[Path]:
-        exe = shutil.which("homr")
+        exe = self._exe()
         if not exe:
             raise RuntimeError(
                 "homr is not installed. Install with: uv pip install -e '.[omr]'"
             )
         out_dir.mkdir(parents=True, exist_ok=True)
+        work_dir = out_dir / "_homr_work"
+        work_dir.mkdir(parents=True, exist_ok=True)
         collected: list[Path] = []
         for idx, img in enumerate(image_paths, start=1):
-            subprocess.run([exe, str(img)], cwd=str(out_dir), check=True)
-            # homr writes <stem>.musicxml next to the input image (not cwd)
+            # Copy input into _homr_work so homr sidecar files never pollute source directories
+            staged = work_dir / f"page-{idx:04d}_{img.name}"
+            shutil.copy2(img, staged)
+            subprocess.run([exe, str(staged)], cwd=str(work_dir), check=True)
+            # homr writes <stem>.musicxml next to the input image
             found = None
             for cand in (
-                img.with_suffix(".musicxml"),
-                img.with_suffix(".xml"),
-                out_dir / f"{img.stem}.musicxml",
-                out_dir / f"{img.stem}.xml",
+                staged.with_suffix(".musicxml"),
+                staged.with_suffix(".xml"),
+                work_dir / f"{staged.stem}.musicxml",
+                work_dir / f"{staged.stem}.xml",
             ):
                 if cand.exists():
                     found = cand
@@ -123,6 +140,11 @@ def run_omr(
     out_dir: Union[str, Path],
     backend: str = "auto",
     dpi: int = 300,
+    *,
+    confidence: bool = True,
+    adaptive_slice: bool = False,
+    solo_mode: bool = False,
+    preprocess: bool = False,
 ) -> ScoreIR:
     """Run OMR on a PDF or image and parse the resulting MusicXML into ScoreIR."""
     src = Path(input_path)
@@ -156,7 +178,21 @@ def run_omr(
         if not chosen.is_available():
             raise RuntimeError(f"Requested OMR backend {backend!r} is not installed.")
 
-    if hasattr(chosen, "recognize_pages"):
+    omr_conf: dict[str, Any] | None = None
+    use_instrumented = (
+        chosen.name == "homr"
+        and (confidence or adaptive_slice or solo_mode or preprocess)
+        and is_homr_python_available()
+    )
+    if use_instrumented:
+        xml_paths, omr_conf = run_homr_with_diagnostics(
+            images,
+            work / "xml",
+            adaptive_slice=adaptive_slice,
+            solo_mode=solo_mode,
+            preprocess=preprocess,
+        )
+    elif hasattr(chosen, "recognize_pages"):
         xml_paths = chosen.recognize_pages(images, work / "xml")
     else:
         xml_paths = [chosen.recognize(images, work / "xml")]
@@ -203,6 +239,14 @@ def run_omr(
         "input": str(src),
         "musicxml": str(xml_paths[0]) if len(xml_paths) == 1 else [str(x) for x in xml_paths],
     }
+    if omr_conf is not None:
+        score.source["omr_confidence"] = omr_conf
+        score.source["omr_options"] = {
+            "confidence": confidence,
+            "adaptive_slice": adaptive_slice,
+            "solo_mode": solo_mode,
+            "preprocess": preprocess,
+        }
     return score
 
 

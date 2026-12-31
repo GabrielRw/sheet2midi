@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import mimetypes
 import os
@@ -101,6 +102,42 @@ def build_visual_diff_prompt(
     issues_text = "\n".join(scoped_issues) if scoped_issues else "None reported in this range."
     summary_json = json.dumps(summarize_score_for_vision(score, measure_range=measure_range), ensure_ascii=False)
 
+    uncertainty_lines: list[str] = []
+    omr_conf = (score.source or {}).get("omr_confidence") if isinstance(score.source, dict) else None
+    if isinstance(omr_conf, dict):
+        for entry in omr_conf.get("measures") or []:
+            if not isinstance(entry, dict):
+                continue
+            m_num = entry.get("measure")
+            if not isinstance(m_num, int) or not (lo <= m_num <= hi):
+                continue
+            reasons = entry.get("flagged_reasons") or []
+            toks = entry.get("uncertain_tokens") or []
+            if not reasons and not toks:
+                continue
+            tok_parts: list[str] = []
+            for tok in toks[:4]:
+                if not isinstance(tok, dict):
+                    continue
+                p1 = tok.get("pitch", "?")
+                p2 = tok.get("top2_pitch", "?")
+                l1 = tok.get("lift", "_")
+                l2 = tok.get("top2_lift", "_")
+                pm = tok.get("pitch_margin", "?")
+                lm = tok.get("lift_margin", "?")
+                tok_parts.append(
+                    f"tok#{tok.get('token_index', '?')} {p1}({l1}) vs {p2}({l2}) [pitch_m={pm}, lift_m={lm}]"
+                )
+            detail = "; ".join(tok_parts) if tok_parts else ", ".join(str(r) for r in reasons)
+            uncertainty_lines.append(f"- m{m_num} [{', '.join(str(r) for r in reasons)}]: {detail}")
+    uncertainty_block = (
+        "\nOMR Logit Uncertainty Hints (verify these exact notes/accidentals against the TOP PANEL):\n"
+        + "\n".join(uncertainty_lines)
+        + "\n"
+        if uncertainty_lines
+        else ""
+    )
+
     return (
         f"You are comparing measures {lo} through {hi} using a stacked visual diff image.\n"
         "TOP PANEL: Original published sheet music scan.\n"
@@ -111,7 +148,8 @@ def build_visual_diff_prompt(
         "in fast bars, shifted dynamics, missing crescendo/diminuendo hairpins, and single note octave errors.\n"
         "When replacing events or markings in a measure, set \"replace_slurs\": true and "
         "\"replace_dynamics\": true / \"replace_hairpins\": true for that measure so stale OMR markings are removed.\n\n"
-        f"Validator flags for mm. {lo}..{hi}:\n{issues_text}\n\n"
+        f"Validator flags for mm. {lo}..{hi}:\n{issues_text}\n"
+        f"{uncertainty_block}\n"
         f"Draft ScoreIR (mm. {lo}..{hi}):\n{summary_json}\n\n"
         "Return strictly a single JSON patch object (return {} if both panels match identically):\n"
         "{\n"
@@ -228,6 +266,7 @@ def repair_score_with_vision(
     measure_ranges: list[tuple[int, int]] | None = None,
     visual_diff_images: list[Path] | None = None,
     audit_warnings: bool = True,
+    audit_all_strips: bool = False,
     max_passes: int = 2,
     strips_per_call: int = 1,
     temperature: float = 0.0,
@@ -249,6 +288,7 @@ def repair_score_with_vision(
     all_patches: list[dict[str, Any]] = []
     passes_run = 0
     images_processed = 0
+    rolled_back = False
 
     for pass_idx in range(max(1, int(max_passes))):
         passes_run += 1
@@ -281,12 +321,18 @@ def repair_score_with_vision(
                     transport=transport,
                 )
             else:
+                prompt_override = (
+                    build_visual_diff_prompt(score, cur_report, m_range, is_stacked_diff=True)
+                    if (is_stacked and m_range is not None)
+                    else None
+                )
                 patch = request_mistral_vision_patch(
                     batch,
                     score,
                     model=chosen_model,
                     api_key=api_key,
                     measure_range=m_range,
+                    prompt_override=prompt_override,
                     temperature=temperature,
                     timeout=timeout,
                     transport=transport,
@@ -294,7 +340,14 @@ def repair_score_with_vision(
             pass_patches.append(patch)
             all_patches.append(patch)
             if not _patch_is_empty(patch):
+                pre_rep = validate_score(score)
+                snapshot = copy.deepcopy(score)
                 apply_vision_patch(score, patch)
+                post_rep = validate_score(score)
+                if len(post_rep.errors) > len(pre_rep.errors):
+                    score.__dict__.clear()
+                    score.__dict__.update(snapshot.__dict__)
+                    rolled_back = True
 
         after_pass_report = validate_score(score)
         after_flagged = flagged_measures_from_report(after_pass_report)
@@ -309,8 +362,10 @@ def repair_score_with_vision(
         "provider": chosen,
         "model": chosen_model,
         "stacked_diff": is_stacked,
+        "audit_all_strips": audit_all_strips,
         "passes_run": passes_run,
         "images_processed": images_processed,
+        "rolled_back": rolled_back,
         "before_errors": len(before_report.errors),
         "before_warnings": len(before_report.warnings),
         "after_errors": len(after_report.errors),

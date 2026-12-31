@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import mimetypes
 import os
@@ -256,6 +257,7 @@ def request_mistral_vision_patch(
     api_key: str | None = None,
     base_url: str = MISTRAL_CHAT_URL,
     measure_range: tuple[int, int] | None = None,
+    prompt_override: str | None = None,
     temperature: float = 0.0,
     timeout: float = 90.0,
     transport: TransportFn | None = None,
@@ -271,7 +273,7 @@ def request_mistral_vision_patch(
         )
 
     report = validate_score(score)
-    prompt = build_repair_prompt(score, report, measure_range=measure_range)
+    prompt = prompt_override if prompt_override is not None else build_repair_prompt(score, report, measure_range=measure_range)
     content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
     for img_path in image_paths:
         content.append({"type": "image_url", "image_url": encode_image_data_uri(img_path)})
@@ -323,6 +325,7 @@ def repair_score_with_mistral(
     all_patches: list[dict[str, Any]] = []
     passes_run = 0
     images_processed = 0
+    rolled_back = False
 
     for _ in range(max(1, int(max_passes))):
         passes_run += 1
@@ -349,7 +352,14 @@ def repair_score_with_mistral(
             pass_patches.append(patch)
             all_patches.append(patch)
             if not _patch_is_empty(patch):
+                pre_rep = validate_score(score)
+                snapshot = copy.deepcopy(score)
                 apply_vision_patch(score, patch)
+                post_rep = validate_score(score)
+                if len(post_rep.errors) > len(pre_rep.errors):
+                    score.__dict__.clear()
+                    score.__dict__.update(snapshot.__dict__)
+                    rolled_back = True
 
         cur_report = validate_score(score)
         if all(_patch_is_empty(p) for p in pass_patches):
@@ -362,6 +372,7 @@ def repair_score_with_mistral(
         "model": model,
         "passes_run": passes_run,
         "images_processed": images_processed,
+        "rolled_back": rolled_back,
         "before_errors": len(before_report.errors),
         "before_warnings": len(before_report.warnings),
         "after_errors": len(after_report.errors),

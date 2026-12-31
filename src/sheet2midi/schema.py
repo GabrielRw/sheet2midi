@@ -137,8 +137,6 @@ class Pitch:
         if "step" in data and "octave" in data:
             alter = int(data.get("alter", 0))
             p = cls.from_components(data["step"], alter, int(data["octave"]))
-            if "midi" in data:
-                p.midi = int(data["midi"])
             p.tie_start = tie_start
             p.tie_stop = tie_stop
             return p

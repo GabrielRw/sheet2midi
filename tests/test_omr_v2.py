@@ -262,6 +262,90 @@ class TestOMRv2(unittest.TestCase):
         self.assertIn("gemini_api_key_set", doc)
         self.assertIn("gemini", doc["vision_providers"])
 
+    def test_pitch_from_dict_ignores_inconsistent_midi(self) -> None:
+        p = Pitch.from_dict({"step": "F", "alter": 1, "octave": 4, "midi": 65})
+        self.assertEqual(p.midi, 66)
+        p_fallback = Pitch.from_dict({"midi": 60})
+        self.assertEqual(p_fallback.midi, 60)
+
+    def test_homr_backend_stages_copy_without_polluting_source_dir(self) -> None:
+        from unittest import mock
+        from sheet2midi.ingest.omr import HomrBackend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = Path(tmp) / "src"
+            out_dir = Path(tmp) / "out"
+            src_dir.mkdir()
+            img = src_dir / "page.png"
+            img.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+            seen_paths: list[Path] = []
+
+            def fake_run(cmd, cwd=None, check=True):
+                staged = Path(cmd[1])
+                seen_paths.append(staged)
+                staged.with_suffix(".musicxml").write_text("<score-partwise/>", encoding="utf-8")
+                staged.with_name(f"{staged.stem}_teaser.png").write_bytes(b"teaser")
+                return mock.Mock(returncode=0)
+
+            backend = HomrBackend()
+            with mock.patch.object(HomrBackend, "_exe", return_value="/mock/homr"), mock.patch(
+                "sheet2midi.ingest.omr.subprocess.run", side_effect=fake_run
+            ):
+                results = backend.recognize_pages([img], out_dir)
+
+            self.assertEqual(len(results), 1)
+            self.assertTrue(results[0].exists())
+            self.assertEqual([p.name for p in src_dir.iterdir()], ["page.png"])
+            self.assertEqual(seen_paths[0].parent, out_dir / "_homr_work")
+
+    def test_mistral_visual_diff_prompt_and_rollback(self) -> None:
+        score = _make_triplet_score()
+        calls: list[dict] = []
+
+        def bad_transport(url, headers, payload, timeout):
+            calls.append(payload)
+            # Replace measure 58 with overflowing beat sum (6 beats in 4/4) to trigger BEAT_SUM error
+            bad_patch = {
+                "parts": [
+                    {
+                        "id": "P1",
+                        "measures": [
+                            {
+                                "number": 58,
+                                "events": [
+                                    {"id": "x1", "voice": "1", "staff": 1, "onset": 0, "duration": 6, "pitches": [{"step": "C", "octave": 4}]}
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+            return {"choices": [{"message": {"content": json.dumps(bad_patch)}}]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "diff.png"
+            img.write_bytes(b"\x89PNG\r\n\x1a\n")
+            repaired, summary = repair_score_with_vision(
+                score,
+                [img],
+                provider="mistral",
+                api_key="m-test",
+                measure_ranges=[(58, 58)],
+                visual_diff_images=[img],
+                audit_warnings=False,
+                max_passes=1,
+                transport=bad_transport,
+            )
+
+        self.assertEqual(summary["provider"], "mistral")
+        self.assertTrue(summary["rolled_back"])
+        self.assertEqual(summary["after_errors"], 0)
+        self.assertEqual(len(calls), 1)
+        user_text = calls[0]["messages"][1]["content"][0]["text"]
+        self.assertIn("TOP PANEL", user_text)
+        self.assertEqual(len(repaired.parts[0].measures[0].events), 13)
+
 
 if __name__ == "__main__":
     unittest.main()

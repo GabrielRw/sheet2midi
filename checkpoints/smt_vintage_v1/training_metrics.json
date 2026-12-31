@@ -1,0 +1,73 @@
+{
+  "gpu": "Tesla T4",
+  "base_model": "PRAIG/smt-grandstaff",
+  "train_dataset": "PRAIG/camera-grandstaff",
+  "train_samples": 1200,
+  "val_samples": 40,
+  "vocab_coverage": 1.0,
+  "baseline_clean": {
+    "val_loss": 3.5085,
+    "cer_pct": 23.46,
+    "ser_pct": 48.5,
+    "samples": 40
+  },
+  "baseline_vintage": {
+    "val_loss": 3.4983,
+    "cer_pct": 27.55,
+    "ser_pct": 55.59,
+    "samples": 40
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.647,
+      "clean": {
+        "val_loss": 0.6316,
+        "cer_pct": 4.52,
+        "ser_pct": 6.23,
+        "samples": 40
+      },
+      "vintage": {
+        "val_loss": 0.6374,
+        "cer_pct": 4.84,
+        "ser_pct": 6.35,
+        "samples": 40
+      },
+      "elapsed_s": 267.8
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.1873,
+      "clean": {
+        "val_loss": 0.6052,
+        "cer_pct": 3.14,
+        "ser_pct": 4.75,
+        "samples": 40
+      },
+      "vintage": {
+        "val_loss": 0.6048,
+        "cer_pct": 3.48,
+        "ser_pct": 4.96,
+        "samples": 40
+      },
+      "elapsed_s": 266.2
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.1464,
+      "clean": {
+        "val_loss": 0.6008,
+        "cer_pct": 2.8,
+        "ser_pct": 4.41,
+        "samples": 40
+      },
+      "vintage": {
+        "val_loss": 0.6005,
+        "cer_pct": 3.29,
+        "ser_pct": 4.73,
+        "samples": 40
+      },
+      "elapsed_s": 271.6
+    }
+  ]
+}
