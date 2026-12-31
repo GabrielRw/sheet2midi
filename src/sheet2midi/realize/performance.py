@@ -130,6 +130,130 @@ def _collect_meta_events(
     return time_sigs, key_sigs
 
 
+def _emit_auto_syncopated_lag_pedals(
+    track: RealizedTrack,
+    unrolled: list[UnrolledMeasure],
+    play_notes: list,
+    tempo_map: TempoMap,
+    ppq: int,
+    channel: int,
+    total_q: Fraction,
+) -> int:
+    """Emit harmony aware syncopated lag CC64 sustain pedals for piano scores without written pedals."""
+    if not play_notes:
+        return 0
+
+    all_spans = [
+        (float(pn.onset), float(pn.onset + pn.duration), int(pn.pitch.midi) % 12)
+        for pn in play_notes
+    ]
+
+    def _has_active_around(q_f: float, window_after: float = 0.5) -> bool:
+        return any(on_f < q_f + window_after and off_f > q_f for on_f, off_f, _ in all_spans)
+
+    def _has_sound_in(q_start: float, q_end: float) -> bool:
+        return any(on_f < q_end and off_f > q_start for on_f, off_f, _ in all_spans)
+
+    def _harmonic_change_at(q_f: float) -> float:
+        prev_pcs = {pc for on_f, off_f, pc in all_spans if on_f < q_f and off_f > q_f - 2.0}
+        next_pcs = {pc for on_f, off_f, pc in all_spans if on_f < q_f + 2.0 and off_f > q_f}
+        union_pcs = prev_pcs | next_pcs
+        if not union_pcs:
+            return 0.0
+        inter_pcs = prev_pcs & next_pcs
+        return 1.0 - (len(inter_pcs) / len(union_pcs))
+
+    def _lag_ticks(g_q: Fraction) -> tuple[int, int]:
+        bpm_here = tempo_map.bpm_at(g_q)
+        ticks_per_sec = (bpm_here / 60.0) * ppq
+        up_lag = max(12, min(ppq // 10, int(round(0.024 * ticks_per_sec))))
+        down_gap = max(24, min(ppq // 6, int(round(0.046 * ticks_per_sec))))
+        return up_lag, down_gap
+
+    emitted = 0
+    pedal_down = False
+    last_change_q = Fraction(-10)
+
+    first_onset_q = min(pn.onset for pn in play_notes)
+    if first_onset_q <= Fraction(1, 2):
+        track.ccs.append(RealizedCC(tick=0, channel=channel, controller=64, value=127))
+        emitted += 1
+        pedal_down = True
+        last_change_q = Fraction(0)
+    else:
+        bpm_here = tempo_map.bpm_at(first_onset_q)
+        ticks_per_sec = (bpm_here / 60.0) * ppq
+        catch_lag = max(8, min(ppq // 12, int(round(0.018 * ticks_per_sec))))
+        track.ccs.append(
+            RealizedCC(tick=_q_to_tick(first_onset_q, ppq) + catch_lag, channel=channel, controller=64, value=127)
+        )
+        emitted += 1
+        pedal_down = True
+        last_change_q = first_onset_q
+
+    for um in unrolled:
+        m_start = um.global_start
+        m_len = um.length_quarters
+        if m_start > Fraction(0):
+            m_start_f = float(m_start)
+            active_here = _has_active_around(m_start_f, window_after=0.75)
+            prev_silent = not _has_sound_in(max(0.0, m_start_f - 1.0), m_start_f)
+            if not active_here:
+                if pedal_down:
+                    track.ccs.append(RealizedCC(tick=_q_to_tick(m_start, ppq), channel=channel, controller=64, value=0))
+                    emitted += 1
+                    pedal_down = False
+            elif prev_silent or not pedal_down:
+                bpm_here = tempo_map.bpm_at(m_start)
+                ticks_per_sec = (bpm_here / 60.0) * ppq
+                catch_lag = max(8, min(ppq // 12, int(round(0.018 * ticks_per_sec))))
+                track.ccs.append(
+                    RealizedCC(tick=_q_to_tick(m_start, ppq) + catch_lag, channel=channel, controller=64, value=127)
+                )
+                emitted += 1
+                pedal_down = True
+                last_change_q = m_start
+            else:
+                up_lag, down_gap = _lag_ticks(m_start)
+                tick = _q_to_tick(m_start, ppq)
+                track.ccs.append(RealizedCC(tick=tick + up_lag, channel=channel, controller=64, value=0))
+                track.ccs.append(RealizedCC(tick=tick + up_lag + down_gap, channel=channel, controller=64, value=127))
+                emitted += 2
+                pedal_down = True
+                last_change_q = m_start
+
+        # Mid measure pedal change on strong harmonic shifts in longer compound or duple meters
+        if m_len >= Fraction(3):
+            mid_q = m_start + (m_len / 2)
+            if mid_q - last_change_q >= Fraction(3, 2):
+                mid_f = float(mid_q)
+                if _has_active_around(mid_f, window_after=0.75) and _harmonic_change_at(mid_f) > 0.55:
+                    tick = _q_to_tick(mid_q, ppq)
+                    if pedal_down:
+                        up_lag, down_gap = _lag_ticks(mid_q)
+                        track.ccs.append(RealizedCC(tick=tick + up_lag, channel=channel, controller=64, value=0))
+                        track.ccs.append(
+                            RealizedCC(tick=tick + up_lag + down_gap, channel=channel, controller=64, value=127)
+                        )
+                        emitted += 2
+                    else:
+                        bpm_here = tempo_map.bpm_at(mid_q)
+                        ticks_per_sec = (bpm_here / 60.0) * ppq
+                        catch_lag = max(8, min(ppq // 12, int(round(0.018 * ticks_per_sec))))
+                        track.ccs.append(
+                            RealizedCC(tick=tick + catch_lag, channel=channel, controller=64, value=127)
+                        )
+                        emitted += 1
+                    pedal_down = True
+                    last_change_q = mid_q
+
+    if pedal_down:
+        end_tick = max(_q_to_tick(total_q, ppq), 1)
+        track.ccs.append(RealizedCC(tick=end_tick, channel=channel, controller=64, value=0))
+        emitted += 1
+    return emitted
+
+
 def _realize_part(
     part: Part,
     profile: InstrumentProfile,
@@ -145,6 +269,8 @@ def _realize_part(
     curve_plan: ExpressiveCurvePlan | None = None,
     use_learned_pedal: bool = False,
     total_quarters: Fraction | None = None,
+    piano_auto_pedal: bool = False,
+    suppress_pedal: bool = False,
 ) -> RealizedTrack:
     if profile_overridden:
         program = profile.gm_program
@@ -177,19 +303,21 @@ def _realize_part(
     for cc_num in profile.cc_dynamics:
         track.ccs.append(RealizedCC(tick=0, channel=channel, controller=cc_num, value=init_cc_val))
 
-    # Emit sustain pedal events (CC64) using learned continuous curve when enabled, else deterministic lag pedaling
-    if (
+    # Emit sustain pedal events (CC64): learned curve, written score lag pedal, or harmony aware auto lag pedal
+    total_q = (
+        total_quarters
+        if total_quarters is not None
+        else max((pn.onset + pn.duration for pn in play_notes), default=Fraction(0))
+    )
+    if suppress_pedal:
+        pass
+    elif (
         curve_plan is not None
         and curve_plan.piano_v2
         and use_learned_pedal
         and curve_plan.cc64_pedal_curve
         and profile.supports_pedal
     ):
-        total_q = (
-            total_quarters
-            if total_quarters is not None
-            else max((pn.onset + pn.duration for pn in play_notes), default=Fraction(0))
-        )
         pedal_step = Fraction(1, 4)
         q_cur = Fraction(0)
         last_cc64: int | None = None
@@ -222,6 +350,8 @@ def _realize_part(
                     down_tick = up_tick + max(24, min(ppq // 6, int(round(0.046 * ticks_per_sec))))
                     track.ccs.append(RealizedCC(tick=up_tick, channel=channel, controller=64, value=0))
                     track.ccs.append(RealizedCC(tick=down_tick, channel=channel, controller=64, value=127))
+    elif profile.supports_pedal and piano_auto_pedal:
+        _emit_auto_syncopated_lag_pedals(track, unrolled, play_notes, tempo_map, ppq, channel, total_q)
 
     # Emit CC68 Legato Footswitch spans for slurs
     if profile.use_cc68_legato and slur_spans:
@@ -291,6 +421,12 @@ def _realize_part(
                 (part.staves >= 2 and pn.staff == 1 and pn.pitch.midi == p_group[-1])
                 or (part.staves < 2 and pn.pitch.midi == p_group[-1])
             )
+        else:
+            is_melody_voice = (
+                (part.staves >= 2 and pn.staff == 1 and pn.pitch.midi == p_group[-1])
+                or (part.staves < 2 and pn.pitch.midi == p_group[-1])
+            )
+        if curve_plan is not None:
             if curve_plan.piano_touch_v4 and profile.supports_pedal:
                 if is_melody_voice:
                     vel_delta += curve_plan.velocity_delta_at(onset_q)
@@ -445,6 +581,25 @@ def _realize_part(
                 amt = max(0.0, min(1.0, humanize))
                 vel += round(rng.uniform(-6.0, 6.0) * amt)
                 t_shift = round(rng.uniform(-14.0, 14.0) * amt) if not is_ornamented else 0
+                if (
+                    curve_plan is None
+                    and profile.supports_pedal
+                    and not is_ornamented
+                ):
+                    # Pure stdlib piano touch: warm left hand sustain under pedal plus subtle chord micro roll
+                    if (
+                        not suppress_pedal
+                        and not is_melody_voice
+                        and "staccato" not in arts_low
+                        and "staccatissimo" not in arts_low
+                    ):
+                        min_warm = round(raw_len * (0.88 if o_dur >= Fraction(1) else 0.80))
+                        note_len = max(note_len, min_warm)
+                    if len(p_group) >= 2:
+                        rank = p_group.index(pn.pitch.midi)
+                        max_roll = 18.0 * amt
+                        step_roll = max_roll / max(1, len(p_group) - 1)
+                        t_shift += round(rank * step_roll)
                 t_on = max(0, t_on + t_shift)
                 t_off = max(t_on + 12, t_off + t_shift)
 
@@ -569,6 +724,8 @@ def realize_score(
     curve_genre: str | None = None,
     curve_piano_touch_v4: bool = False,
     curve_agogic_delay: float = 0.0,
+    piano_auto_pedal: bool = False,
+    suppress_pedal: bool = False,
 ) -> RealizedPerformance:
     """Compile a ScoreIR into a RealizedPerformance ready for SMF Type 1 export."""
     if not score.parts:
@@ -688,6 +845,8 @@ def realize_score(
             curve_plan=curve_plan,
             use_learned_pedal=curve_use_learned_pedal,
             total_quarters=tempo_map.total_quarters,
+            piano_auto_pedal=piano_auto_pedal,
+            suppress_pedal=suppress_pedal,
         )
         if track.notes:
             max_tick = max(max_tick, max(n.tick_off for n in track.notes))
