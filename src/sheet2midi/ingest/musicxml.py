@@ -553,7 +553,7 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
 
                     event_counter += 1
                     ev_id = f"{pid}_m{m_num}_n{event_counter}"
-                    pitches = [] if is_rest else [_parse_pitch(pitch_el)]
+                    pitches = [] if (is_rest or pitch_el is None) else [_parse_pitch(pitch_el)]
                     tie_types = {(t.get("type") or "").lower() for t in child.findall("tie")}
                     articulations: list[str] = []
                     ornaments: list[str] = []

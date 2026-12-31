@@ -14,14 +14,13 @@ from pathlib import Path
 from sheet2midi.cli import main as cli_main
 from sheet2midi.ingest.musicxml import load_musicxml
 from sheet2midi.ingest.trompetbox import import_charlier_js
-from sheet2midi.midi.smf import inspect_midi, parse_midi, verify_midi, write_midi
+from sheet2midi.midi.smf import parse_midi, verify_midi, write_midi
 from sheet2midi.realize.dynamics import DynamicCurvePlanner, level_to_velocity
 from sheet2midi.realize.performance import realize_score
 from sheet2midi.realize.tempo import TempoMap
 from sheet2midi.realize.timeline import build_play_notes, unroll_part_measures
 from sheet2midi.schema import (
     DynamicMark,
-    KeySignature,
     Measure,
     NoteEvent,
     Part,
@@ -251,7 +250,7 @@ class TestProductionEdgeCases(unittest.TestCase):
 
     def test_multipart_shared_fermata_and_channel_allocation(self) -> None:
         parts = []
-        for idx, (pid, name, pitch_name) in enumerate(
+        for _idx, (pid, name, pitch_name) in enumerate(
             [("P1", "Flute", "C5"), ("P2", "Oboe", "E4"), ("P3", "Cello", "C3")]
         ):
             parts.append(
@@ -401,7 +400,7 @@ class TestProductionEdgeCases(unittest.TestCase):
         info = parse_midi(data)
         self.assertEqual(verify_midi(info), [])
         self.assertEqual(info["lyric_count"], 2)
-        self.assertEqual([l["text"] for l in info["lyrics"]], ["Ky-", "rie"])
+        self.assertEqual([item["text"] for item in info["lyrics"]], ["Ky-", "rie"])
         self.assertEqual(info["time_signatures"][0]["denominator"], 4)
 
     def test_new_cli_commands_and_strict_exit_code(self) -> None:

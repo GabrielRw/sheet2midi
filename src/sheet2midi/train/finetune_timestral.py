@@ -207,7 +207,6 @@ def _forward_batch(
         safe_ctx = torch.nan_to_num(ctx, nan=0.0)
         ctx = torch.where(obs_mask, safe_ctx + torch.randn_like(safe_ctx) * noise_scales, ctx)
     pred_len = int(tgt.shape[-1])
-    b = int(ctx.shape[0])
 
     # Assemble target + encoded categorical + continuous known covariates using upstream helpers
     enc_target = forecaster._encoding_target(ctx, obs_mask)

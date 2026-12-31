@@ -617,15 +617,15 @@ def build_visual_diff_strip(
 
     top_label = f"ORIGINAL SCAN{(' | ' + label) if label else ''}"
     bot_label = f"DRAFT SCOREIR RENDER{(' | ' + label) if label else ''}"
-    draw.rectangle([(0, 0), (target_w, header_h)], fill=(28, 32, 38))
+    draw.rectangle((0, 0, target_w, header_h), fill=(28, 32, 38))
     draw.text((12, 8), top_label, fill=(255, 255, 255))
     canvas.paste(orig, (0, header_h))
 
     div_y = header_h + orig.height
-    draw.rectangle([(0, div_y), (target_w, div_y + divider_h)], fill=(210, 65, 50))
+    draw.rectangle((0, div_y, target_w, div_y + divider_h), fill=(210, 65, 50))
 
     bot_hdr_y = div_y + divider_h
-    draw.rectangle([(0, bot_hdr_y), (target_w, bot_hdr_y + header_h)], fill=(28, 60, 108))
+    draw.rectangle((0, bot_hdr_y, target_w, bot_hdr_y + header_h), fill=(28, 60, 108))
     draw.text((12, bot_hdr_y + 8), bot_label, fill=(255, 255, 255))
     canvas.paste(draft, (0, bot_hdr_y + header_h))
 

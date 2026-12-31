@@ -524,16 +524,16 @@ def _realize_part(
         ordered = sorted(track.notes, key=lambda n: (n.tick_on, n.pitch, -n.velocity, -n.tick_off))
         deduped: list[RealizedNote] = []
         for note in ordered:
-            merged = False
+            is_merged = False
             for prev in reversed(deduped):
                 if note.tick_on - prev.tick_on > 24:
                     break
                 if prev.pitch == note.pitch and prev.channel == note.channel:
                     prev.tick_off = max(prev.tick_off, note.tick_off)
                     prev.velocity = max(prev.velocity, note.velocity)
-                    merged = True
+                    is_merged = True
                     break
-            if not merged:
+            if not is_merged:
                 deduped.append(note)
         track.notes = deduped
 

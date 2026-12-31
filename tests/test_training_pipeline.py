@@ -15,7 +15,7 @@ from unittest import mock
 from sheet2midi.cli import main as cli_main
 from sheet2midi.midi.smf import parse_midi, verify_midi, write_midi
 from sheet2midi.realize.dynamics import DynamicCurvePlanner
-from sheet2midi.realize.performance import RealizedCC, realize_score
+from sheet2midi.realize.performance import realize_score
 from sheet2midi.realize.tempo import TempoMap
 from sheet2midi.realize.timeline import build_play_notes, unroll_part_measures
 from sheet2midi.realize.timestral_curves import (
@@ -26,7 +26,6 @@ from sheet2midi.realize.timestral_curves import (
 from sheet2midi.schema import Measure, NoteEvent, Part, Pitch, ScoreIR, SlurSpan, TimeSignature
 from sheet2midi.train.dataset import (
     align_score_to_performance,
-    generate_synthetic_human_dataset,
     slice_training_windows,
 )
 from sheet2midi.train.finetune_timestral import finetune_timestral
