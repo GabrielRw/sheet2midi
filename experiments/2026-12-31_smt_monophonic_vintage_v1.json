@@ -1,0 +1,53 @@
+{
+  "experiment_id": "2026-12-31_smt_monophonic_vintage_v1",
+  "date": "2026-12-31",
+  "model_version": "smt_monophonic_vintage_v1",
+  "base_model": "PRAIG/smt-grandstaff",
+  "dataset": "PRAIG/JAZZMUS_staffLevel plus PRAIG/SMB Monophonic classical staves",
+  "splits": {
+    "jazzmus_train": 1000,
+    "jazzmus_test": 40,
+    "smb_pages": 115,
+    "smb_train_staves": 692,
+    "smb_test_staves": 40,
+    "combined_train_pool": 2384,
+    "vocab_coverage_jazzmus": 0.991,
+    "vocab_coverage_smb_mono": 0.9683
+  },
+  "seed": 42,
+  "hyperparameters": {
+    "epochs": 3,
+    "best_epoch": 3,
+    "precision": "fp32",
+    "hardware": "Tesla T4 (Google Colab Pro+)"
+  },
+  "metrics": {
+    "oob_jazzmus_cer_pct": 987.33,
+    "oob_jazzmus_ser_pct": 2364.06,
+    "oob_jazzmus_phantom_spine_pct": 100.0,
+    "mono_jazzmus_cer_pct": 55.38,
+    "mono_jazzmus_ser_pct": 74.27,
+    "mono_jazzmus_phantom_spine_pct": 0.0,
+    "oob_smb_mono_cer_pct": 358.72,
+    "oob_smb_mono_ser_pct": 751.33,
+    "oob_smb_mono_phantom_spine_pct": 100.0,
+    "mono_smb_mono_cer_pct": 12.76,
+    "mono_smb_mono_ser_pct": 14.58,
+    "mono_smb_mono_phantom_spine_pct": 0.0,
+    "hansen_op18_smt_measures": 256,
+    "hansen_op18_smt_notes": 484,
+    "hansen_op18_smt_beat_sum_errors": 220,
+    "hansen_op18_homr_measures": 381,
+    "hansen_op18_homr_notes": 1111,
+    "hansen_op18_homr_beat_sum_errors": 3,
+    "hansen_op18_homr_solo_voice1_beat_sum_errors": 0
+  },
+  "reproduction_command": "colab run --gpu T4 scripts/colab_mono_experiment.py",
+  "artifacts": [
+    "checkpoints/smt_monophonic_vintage_v1/mono_experiment_metrics.json",
+    "docs/research/04-omr-bottleneck-analysis.md",
+    "docs/decisions/0001-homr-primary-smt-experimental.md",
+    "gitignored: checkpoints/smt_monophonic_vintage_v1/model.safetensors"
+  ],
+  "notes": "Zero TrumpetRank scores included. Eliminated phantom bass clef spines on single staff inputs, but full noisy 1903 Hansen scans still favor homr --solo due to horizontal projection cropping and limited classical training volume."
+}

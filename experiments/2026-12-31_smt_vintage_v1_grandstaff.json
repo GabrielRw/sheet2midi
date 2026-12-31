@@ -1,0 +1,43 @@
+{
+  "experiment_id": "2026-12-31_smt_vintage_v1_grandstaff",
+  "date": "2026-12-31",
+  "model_version": "smt_vintage_v1",
+  "base_model": "PRAIG/smt-grandstaff",
+  "dataset": "PRAIG/camera-grandstaff with deterministic vintage 19th century plate augmentations",
+  "splits": {
+    "train_samples": 1200,
+    "val_samples_clean": 40,
+    "val_samples_vintage": 40,
+    "vocab_coverage": 1.0
+  },
+  "seed": 42,
+  "hyperparameters": {
+    "epochs": 3,
+    "best_epoch": 3,
+    "precision": "fp32",
+    "hardware": "Tesla T4 (Google Colab Pro+)",
+    "compute_units": 0.39
+  },
+  "metrics": {
+    "baseline_clean_val_loss": 3.5085,
+    "baseline_clean_cer_pct": 23.46,
+    "baseline_clean_ser_pct": 48.5,
+    "baseline_vintage_val_loss": 3.4983,
+    "baseline_vintage_cer_pct": 27.55,
+    "baseline_vintage_ser_pct": 55.59,
+    "best_train_loss": 0.1464,
+    "best_clean_val_loss": 0.6008,
+    "best_clean_cer_pct": 2.8,
+    "best_clean_ser_pct": 4.41,
+    "best_vintage_val_loss": 0.6005,
+    "best_vintage_cer_pct": 3.29,
+    "best_vintage_ser_pct": 4.73
+  },
+  "reproduction_command": "colab run --gpu T4 scripts/colab_train_smt.py",
+  "artifacts": [
+    "checkpoints/smt_vintage_v1/training_metrics.json",
+    "docs/research/04-omr-bottleneck-analysis.md",
+    "gitignored: checkpoints/smt_vintage_v1/model.safetensors"
+  ],
+  "notes": "Zero TrumpetRank scores included in training. Vintage plate SER improved from 55.59% to 4.73%."
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sheet2midi Experiment Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "experiment_id",
+    "date",
+    "model_version",
+    "base_model",
+    "dataset",
+    "splits",
+    "seed",
+    "hyperparameters",
+    "metrics",
+    "reproduction_command",
+    "artifacts",
+    "notes"
+  ],
+  "properties": {
+    "experiment_id": { "type": "string", "minLength": 5 },
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "model_version": { "type": "string", "minLength": 1 },
+    "base_model": { "type": "string", "minLength": 1 },
+    "dataset": { "type": "string", "minLength": 1 },
+    "splits": { "type": "object" },
+    "seed": { "type": "integer" },
+    "hyperparameters": { "type": "object" },
+    "metrics": { "type": "object" },
+    "reproduction_command": { "type": "string", "minLength": 5 },
+    "artifacts": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "notes": { "type": "string" }
+  }
+}
