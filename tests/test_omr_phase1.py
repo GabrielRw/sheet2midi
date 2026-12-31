@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover - optional dependency on stdlib CI
+    np = None  # type: ignore[assignment]
 
 from sheet2midi.ingest.homr_instrumented import (
     SymbolConfidence,
@@ -63,6 +66,7 @@ def _sym_conf(
 
 
 class TestOMRPhase1(unittest.TestCase):
+    @unittest.skipIf(np is None, "numpy not installed")
     def test_compute_head_confidence_sharp_and_ambiguous(self) -> None:
         vocab = {0: "_", 1: "#", 2: "N", 3: "b"}
         sharp_logits = np.array([0.0, 8.0, 0.0, 0.0], dtype=np.float32)
@@ -111,6 +115,7 @@ class TestOMRPhase1(unittest.TestCase):
         m3 = report["measures"][2]
         self.assertEqual(m3["flagged_reasons"], ["LOW_RHYTHM_CONFIDENCE"])
 
+    @unittest.skipIf(np is None, "numpy not installed")
     def test_find_staff_split_columns_and_prefixed_slice(self) -> None:
         h, w = 180, 2200
         img = np.full((h, w), 255, dtype=np.uint8)
