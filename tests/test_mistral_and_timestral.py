@@ -42,8 +42,8 @@ from sheet2midi.realize.timestral_curves import (
     load_touch_prior,
     resolve_timestral_model_id,
 )
-from sheet2midi.train.finetune_timestral import _forward_batch, musical_pinball_smoothness_loss
 from sheet2midi.schema import Measure, NoteEvent, Part, Pitch, ScoreIR, SlurSpan, TimeSignature
+from sheet2midi.train.finetune_timestral import _forward_batch, musical_pinball_smoothness_loss
 from sheet2midi.verify.validator import validate_score
 
 
@@ -684,6 +684,7 @@ class TestMistralAndTimestral(unittest.TestCase):
         # Confirm context_zero_prob=1.0 passes zeroed channels 0..5 and 0.5 on channel 6
         try:
             import random as _rnd
+
             import torch
         except ImportError:
             self.skipTest("torch not installed")

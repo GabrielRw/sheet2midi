@@ -256,7 +256,7 @@ def validate_score(score: ScoreIR) -> ValidationReport:
 
             # Flag triplet-inflation signature: >=10 fast notes ending with 0.5 + 0.75 in 4/4
             if active_ts.numerator == 4 and active_ts.denominator == 4:
-                for vs, ev_list in voice_events.items():
+                for _vs, ev_list in voice_events.items():
                     ordered = sorted(ev_list, key=lambda e: e.onset)
                     fast_count = sum(1 for e in ordered if not e.is_rest and e.duration <= Fraction(3, 8))
                     if fast_count >= 10 and len(ordered) >= 2:

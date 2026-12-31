@@ -10,7 +10,7 @@ import platform
 import shutil
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from .ingest.musicxml import load_musicxml
 from .ingest.omr import apply_vision_patch, detect_available_backends, run_omr
@@ -465,7 +465,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _cmd_profiles(args: argparse.Namespace) -> int:
-    rows = [
+    rows: list[dict[str, Any]] = [
         {
             "name": p.name,
             "gm_program": p.gm_program,

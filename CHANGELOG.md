@@ -2,6 +2,23 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.6.0 (2026-12-31)
+
+### Added
+
+* Local single staff SMT OMR backend (`--backend smt`, `--smt-checkpoint`) with vendored architecture, `**ekern_1.0` parser, and optional `[smt]` extra.
+* Phase 1 instrumented `homr` confidence extraction (`OMR_LOW_CONFIDENCE`), overlapping slicing, solo voice filtering, and real IMSLP benchmark script.
+* Automated engineering standards: `ruff` linting, `mypy` type checking, package build and wheel install smoke testing, Conventional Commit PR title validation, and tag driven GitHub Release workflow (`SHA256SUMS.txt` plus changelog notes).
+* Repository governance and documentation: `CONTRIBUTING.md`, PR template, YAML issue templates (bug, feature, ADR), and Architecture Decision Records starting with `ADR 0001`.
+* Structured `experiments/` registry (`schema.json`, `registry.jsonl`, and 3 verified manifests covering `timestral-5m-etudes-v2`, `smt_vintage_v1`, and `smt_monophonic_vintage_v1`) validated by `tests/test_repo_hygiene.py`.
+
+### Fixed
+
+* Synchronized package version (`0.6.0`) between `pyproject.toml` and `sheet2midi.__version__`.
+* Guarded optional `numpy`, `torch`, and `transformers` dependencies inside OMR tests so stdlib CI passes cleanly across Python `3.9`, `3.11`, and `3.12`.
+* Updated Charlier Study 8 ingest test to reflect the corrected TrompetBox source (`0` `BEAT_SUM` errors).
+* Resolved all `ruff` and `mypy` diagnostics across `src/` and `tests/`.
+
 ## 0.5.0 (2026-12-28)
 
 ### Added

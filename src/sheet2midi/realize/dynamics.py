@@ -106,7 +106,7 @@ class DynamicCurvePlanner:
             ends = m_starts.get(hp.end_measure, [])
             if not starts or not ends:
                 continue
-            for idx, m_start in enumerate(starts):
+            for _idx, m_start in enumerate(starts):
                 s_q = m_start + hp.start_onset
                 # Pick matching occurrence of end_measure >= s_q
                 e_q: Fraction | None = None
@@ -204,7 +204,7 @@ class DynamicCurvePlanner:
         lvl = base_lvl
         idx = bisect.bisect_right(self._mark_qs, q) - 1
         last_mark_q = self._mark_qs[idx] if idx >= 0 else Fraction(-1)
-        for s_q, e_q, _, e_lvl, anchored in self._ramps:
+        for _s_q, e_q, _, e_lvl, anchored in self._ramps:
             if e_q < q and e_q >= last_mark_q:
                 if anchored:
                     lvl = e_lvl

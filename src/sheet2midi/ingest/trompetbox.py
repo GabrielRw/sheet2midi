@@ -491,7 +491,7 @@ def import_arban_dsl(
         if "/" in bar_str:
             rhythm_str, content_str = bar_str.strip().split("/", 1)
         else:
-            rhythm_str, content_str = default_rhythm, bar_str
+            rhythm_str, content_str = default_rhythm or "", bar_str
 
         tokens = content_str.strip().split()
         if rhythm_str and len(rhythm_str) != len(tokens):

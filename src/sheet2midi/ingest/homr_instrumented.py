@@ -482,13 +482,11 @@ def run_homr_with_diagnostics(
     min_slice_width: int = 1500,
 ) -> tuple[list[Path], dict[str, Any]]:
     """Run homr in process with logit confidence tracking, optional adaptive slicing, and solo mode."""
-    import cv2
     import numpy as np
     from homr import main as homr_main
     from homr import staff_parsing as homr_sp
     from homr import staff_parsing_tromr as homr_spt
     from homr.music_xml_generator import XmlGeneratorArguments
-    from homr.number_recognition import read_numbers
     from homr.staff_dewarping import dewarp_staff_image
     from homr.transformer import decoder_inference as homr_di
 
@@ -702,6 +700,7 @@ def run_homr_with_diagnostics(
         homr_sp.parse_staff_image = instrumented_parse_staff_image
         try:
             import os
+
             from homr.segmentation.config import segnet_path_onnx, segnet_path_onnx_fp16
             from homr.transformer.configs import Config as HomrConfig
 

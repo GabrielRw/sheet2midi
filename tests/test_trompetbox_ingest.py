@@ -124,9 +124,7 @@ class TestTrompetBoxIngest(unittest.TestCase):
         # Study 8 has 1 pickup bar + 60 full measures = 61 measures total
         self.assertEqual(len(score.parts[0].measures), 61)
         report = validate_score(score)
-        # Validator catches 3 genuine source beat sum discrepancies in TrompetBox Study 8
-        beat_sum_locs = {i.location for i in report.errors if i.code == "BEAT_SUM"}
-        self.assertEqual(beat_sum_locs, {"P1:m26", "P1:m27", "P1:m42"})
+        self.assertTrue(report.ok, f"Charlier 8 validation errors: {report.errors}")
 
 
 if __name__ == "__main__":

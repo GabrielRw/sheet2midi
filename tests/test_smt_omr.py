@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
 import unittest
 from fractions import Fraction
+from pathlib import Path
 
 from sheet2midi.ingest.smt_omr import (
     SmtBackend,
@@ -70,9 +72,19 @@ class TestSmtOmr(unittest.TestCase):
 
     def test_smt_backend_detects_local_checkpoint(self) -> None:
         backend = SmtBackend()
-        # Local repo should have checkpoints/smt_monophonic_vintage_v1/model.safetensors
-        if backend.checkpoint.exists():
+        has_deps = bool(
+            importlib.util.find_spec("torch")
+            and importlib.util.find_spec("transformers")
+        )
+        # Only require availability when both local weights and optional ML dependencies exist
+        if backend.checkpoint.exists() and has_deps:
             self.assertTrue(backend.is_available())
+        else:
+            self.assertFalse(backend.is_available())
+
+    def test_smt_backend_unavailable_for_missing_checkpoint(self) -> None:
+        backend = SmtBackend(checkpoint=Path("/nonexistent/smt/model.safetensors"))
+        self.assertFalse(backend.is_available())
 
 
 if __name__ == "__main__":

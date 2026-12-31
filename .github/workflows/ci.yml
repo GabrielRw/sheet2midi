@@ -6,12 +6,44 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  lint-typecheck:
+    name: Lint & Type Check
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff and mypy
+        run: python -m pip install --upgrade ruff mypy
+
+      - name: Run ruff lint check
+        run: ruff check src tests
+
+      - name: Run mypy type check
+        run: mypy src/sheet2midi
+
+  test:
+    name: Test (${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.9", "3.11", "3.12"]
+        include:
+          - python-version: "3.9"
+            os: ubuntu-24.04
+          - python-version: "3.11"
+            os: ubuntu-latest
+          - python-version: "3.12"
+            os: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -40,4 +72,49 @@ jobs:
           python -m sheet2midi inspect /tmp/trumpet.mid --json
           python -m sheet2midi export-xml examples/solo_trumpet_expressive.json -o /tmp/trumpet.musicxml
           python -m sheet2midi validate /tmp/trumpet.musicxml
+          python -m sheet2midi export-mei examples/solo_trumpet_expressive.json -o /tmp/trumpet.mei
           python -m sheet2midi backtest --golden benchmarks/golden_fixtures.json
+
+  build:
+    name: Build Package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build
+        run: python -m pip install --upgrade build
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Smoke test installed wheel in clean venv
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/pip install dist/*.whl
+          /tmp/wheel-venv/bin/sheet2midi doctor --json
+          /tmp/wheel-venv/bin/python -c "import sheet2midi; print('Installed version:', sheet2midi.__version__)"
+
+  pr-title:
+    name: PR Title Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Conventional Commit PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          title = os.environ.get("PR_TITLE", "").strip()
+          pattern = r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|exp|revert)(\([a-z0-9._/-]+\))?!?: .+"
+          if not re.match(pattern, title):
+              print(f"PR title does not follow Conventional Commits: {title!r}")
+              print("Expected format: <type>[optional scope]: <description>")
+              sys.exit(1)
+          print(f"PR title valid: {title!r}")
+          PY

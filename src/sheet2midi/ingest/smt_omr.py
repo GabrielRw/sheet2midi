@@ -241,8 +241,8 @@ def ekern_to_score_ir(
 
 def filter_musical_staff_strips(strip_paths: list[Path]) -> list[Path]:
     """Filter out page titles, headers, and tiny artifacts leaving real musical staff strips."""
-    from PIL import Image
     import numpy as np
+    from PIL import Image
 
     kept: list[Path] = []
     for sp in strip_paths:
@@ -316,6 +316,7 @@ class SmtBackend:
     ) -> ScoreIR:
         import torch
         from PIL import Image
+
         from ._smt_arch import SMTModelForCausalLM
 
         if not self.is_available():

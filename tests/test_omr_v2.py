@@ -15,7 +15,6 @@ from sheet2midi.ingest.vision_repair import (
     DEFAULT_GEMINI_VISION_MODEL,
     infer_system_measure_ranges,
     repair_score_with_vision,
-    request_gemini_vision_patch,
 )
 from sheet2midi.schema import (
     DynamicMark,
@@ -270,6 +269,7 @@ class TestOMRv2(unittest.TestCase):
 
     def test_homr_backend_stages_copy_without_polluting_source_dir(self) -> None:
         from unittest import mock
+
         from sheet2midi.ingest.omr import HomrBackend
 
         with tempfile.TemporaryDirectory() as tmp:

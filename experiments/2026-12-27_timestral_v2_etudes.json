@@ -1,0 +1,56 @@
+{
+  "experiment_id": "2026-12-27_timestral_v2_etudes",
+  "date": "2026-12-27",
+  "model_version": "timestral-5m-etudes-v2",
+  "base_model": "mistralai/Timestral-5M",
+  "dataset": "35 solo trumpet concert etudes across 3 synthetic performer profiles (105 score and MIDI pairs)",
+  "splits": {
+    "strategy": "grouped_by_piece_zero_leakage",
+    "train_etudes": 28,
+    "val_etudes": 7,
+    "train_windows": 2460,
+    "val_windows": 708,
+    "mean_alignment_rate": 1.0
+  },
+  "seed": 42,
+  "hyperparameters": {
+    "context_len": 48,
+    "horizon_len": 24,
+    "stride": 16,
+    "epochs": 8,
+    "stopped_epoch": 5,
+    "best_epoch": 2,
+    "batch_size": 24,
+    "lr": 0.00015,
+    "weight_decay": 0.02,
+    "smooth_weight": 0.05,
+    "style_dropout": 0.15,
+    "context_noise": 0.03,
+    "warmup_epochs": 1,
+    "patience": 3,
+    "symmetric_averaging": false,
+    "context_anchor": 0.65,
+    "hardware": "CPU"
+  },
+  "metrics": {
+    "zero_shot_val_loss": 0.06462,
+    "best_val_loss": 0.04753,
+    "val_loss_change_pct": -26.4,
+    "zero_shot_balanced_pinball": 0.05153,
+    "best_balanced_pinball": 0.04467,
+    "zero_shot_raw_pinball": 0.03267,
+    "best_raw_pinball": 0.02736,
+    "q10_q90_coverage": 0.7281,
+    "articulation_pearson_r": 0.9202,
+    "cc11_pearson_r": 0.8214,
+    "rolling_75bar_retention_classical_vel": 1.26,
+    "rolling_75bar_retention_classical_cc11": 1.11,
+    "rolling_75bar_retention_romantic_vel": 1.22,
+    "rolling_75bar_retention_romantic_cc11": 1.05
+  },
+  "reproduction_command": "python -m sheet2midi finetune --seed 42 --epochs 8 --batch-size 24 --lr 1.5e-4 --weight-decay 2e-2 --smooth-weight 0.05 --style-dropout 0.15 --context-noise 0.03 --warmup-epochs 1 --patience 3",
+  "artifacts": [
+    "docs/research/02-finetuning-iteration.md"
+  ],
+  "notes": "Fixed rolling window variance collapse (retention jumped from 0.01 to 1.26 velocity), meter alignment, symmetric averaging mismatch, and pinball quantile mask divisor."
+}
