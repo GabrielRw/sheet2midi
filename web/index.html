@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>sheet2midi Studio: Browser Sheet Music to Expressive MIDI</title>
+  <meta
+    name="description"
+    content="Convert MusicXML, MXL, and ScoreIR files into expressive SMF Type 1 MIDI privately inside your browser using Pyodide and Verovio WASM."
+  />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2318181b'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='38' fill='%23fde68a'%3E%E2%99%AA%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.js" defer></script>
+  <script src="https://www.verovio.org/javascript/latest/verovio-toolkit-wasm.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">♪</span>
+        <div>
+          <h1>sheet2midi Studio</h1>
+          <p class="subtitle">100% client side MusicXML, MXL, and ScoreIR to expressive MIDI</p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <span id="engine-status" class="status-pill status-loading">Loading Python engine...</span>
+        <a class="ghost-link" href="https://github.com/GabrielRw/sheet2midi" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="panel controls-panel" aria-label="Input and conversion settings">
+      <div class="card">
+        <div class="card-head">
+          <h2>1. Load Score</h2>
+          <span class="badge">Private · Zero uploads</span>
+        </div>
+
+        <label id="drop-zone" class="drop-zone" for="file-input">
+          <input id="file-input" type="file" accept=".musicxml,.xml,.mxl,.json" hidden />
+          <span class="drop-icon" aria-hidden="true">↑</span>
+          <strong>Drop MusicXML, MXL, or ScoreIR JSON</strong>
+          <span class="muted">or click to choose a file from your device</span>
+        </label>
+
+        <div class="sample-section">
+          <span class="section-label">Try a bundled sample</span>
+          <div class="sample-grid">
+            <button type="button" class="sample-btn" data-sample="solo_trumpet_expressive.json" data-label="Expressive Trumpet Study">
+              Trumpet Study
+            </button>
+            <button type="button" class="sample-btn" data-sample="bach_prelude_c_bwv846.json" data-label="Bach Prelude in C (BWV 846)">
+              Bach BWV 846
+            </button>
+            <button type="button" class="sample-btn" data-sample="satie_gymnopedie_1.json" data-label="Satie Gymnopedie No. 1">
+              Satie Gymnopedie 1
+            </button>
+            <button type="button" class="sample-btn" data-sample="piano_polyphonic.musicxml" data-label="Polyphonic Piano (MusicXML)">
+              Piano MusicXML
+            </button>
+          </div>
+        </div>
+
+        <div class="info-callout" role="note">
+          <strong>Need PDF or image scan OMR?</strong>
+          <p>
+            This static browser version runs the pure Python core engine privately in WebAssembly.
+            For scanned PDF or photo recognition, install locally:
+          </p>
+          <code>pip install "sheet2midi[omr,pdf]" &amp;&amp; sheet2midi convert score.pdf -o out.mid</code>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>2. Realization Settings</h2>
+        </div>
+
+        <div class="field">
+          <label for="profile-select">Instrument profile</label>
+          <select id="profile-select" disabled>
+            <option value="auto">Auto (from score)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <div class="field-row">
+            <label for="humanize-range">Humanize expression</label>
+            <span id="humanize-value" class="mono-value">0.15</span>
+          </div>
+          <input id="humanize-range" type="range" min="0" max="1" step="0.05" value="0.15" />
+          <span class="hint">Adds subtle musical micro timing and velocity variation</span>
+        </div>
+
+        <div class="field">
+          <label for="bpm-input">Fallback tempo (BPM, optional)</label>
+          <input id="bpm-input" type="number" min="20" max="320" step="1" placeholder="Use score tempo" />
+          <span class="hint">Applies when the score has no explicit tempo mark</span>
+        </div>
+
+        <button id="convert-btn" type="button" class="btn-primary" disabled>
+          Convert to MIDI
+        </button>
+
+        <p id="error-banner" class="error-banner" hidden role="alert"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>3. Export</h2>
+        </div>
+        <div class="download-row">
+          <button id="dl-midi" type="button" class="btn-secondary" disabled>Download .mid</button>
+          <button id="dl-mei" type="button" class="btn-secondary" disabled>Download .mei</button>
+          <button id="dl-xml" type="button" class="btn-secondary" disabled>Download .musicxml</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel preview-panel" aria-label="Score preview, playback, and diagnostics">
+      <div class="card stats-card">
+        <div class="score-title-row">
+          <div>
+            <h2 id="score-title">No score loaded yet</h2>
+            <p id="score-subtitle" class="muted">Select a sample or drop a MusicXML, MXL, or ScoreIR file to begin.</p>
+          </div>
+          <span id="validation-badge" class="status-pill status-idle">Waiting</span>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat">
+            <span class="stat-label">Measures</span>
+            <strong id="stat-measures">0</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Notes</span>
+            <strong id="stat-notes">0</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Duration</span>
+            <strong id="stat-duration">0:00</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">MIDI Size</span>
+            <strong id="stat-size">0 B</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="card player-card">
+        <div class="player-row">
+          <button id="play-btn" type="button" class="btn-play" disabled>Play</button>
+          <div class="progress-wrap">
+            <input id="seek-bar" type="range" min="0" max="100" step="0.1" value="0" disabled aria-label="Playback position" />
+            <div class="time-row">
+              <span id="time-elapsed" class="mono-value">0:00</span>
+              <span id="time-total" class="mono-value">0:00</span>
+            </div>
+          </div>
+        </div>
+        <p class="hint player-note">
+          Built in WebAudio preview honors tempo changes, velocities, and sustain pedal (CC64).
+        </p>
+      </div>
+
+      <div class="card engraving-card">
+        <div class="card-head">
+          <h2>Engraved Preview (Verovio WASM)</h2>
+          <div class="pager">
+            <button id="prev-page" type="button" class="btn-icon" disabled aria-label="Previous page">‹</button>
+            <span id="page-indicator" class="mono-value">Page 0 / 0</span>
+            <button id="next-page" type="button" class="btn-icon" disabled aria-label="Next page">›</button>
+          </div>
+        </div>
+        <div id="engraving-container" class="engraving-container">
+          <p class="empty-state">Rendered sheet music appears here after conversion.</p>
+        </div>
+      </div>
+
+      <div class="card diagnostics-card">
+        <div class="card-head">
+          <h2>Validation Report</h2>
+          <span id="diag-summary" class="muted">No checks run</span>
+        </div>
+        <ul id="diag-list" class="diag-list">
+          <li class="muted">Structural invariants (beat sums, ties, slurs, ranges) are verified automatically on every conversion.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>
+      Powered by <a href="https://github.com/GabrielRw/sheet2midi" target="_blank" rel="noopener">sheet2midi</a>
+      running locally via Pyodide WebAssembly and engraved with Verovio WASM. Hosted free on GitHub Pages.
+    </p>
+  </footer>
+</body>
+</html>

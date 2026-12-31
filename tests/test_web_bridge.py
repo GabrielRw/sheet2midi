@@ -1,0 +1,89 @@
+"""Unit tests for the pure stdlib browser web_bridge module."""
+
+from __future__ import annotations
+
+import base64
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from sheet2midi.midi.smf import parse_midi, verify_midi
+from sheet2midi.web_bridge import convert_bytes_for_web, list_web_profiles
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestWebBridge(unittest.TestCase):
+    def test_list_web_profiles(self) -> None:
+        profiles = list_web_profiles()
+        names = {p["name"] for p in profiles}
+        self.assertIn("piano", names)
+        self.assertIn("trumpet_bb", names)
+        self.assertGreaterEqual(len(profiles), 10)
+
+    def test_convert_score_ir_json_example(self) -> None:
+        src = REPO_ROOT / "examples" / "solo_trumpet_expressive.json"
+        res = convert_bytes_for_web(src.name, src.read_bytes(), humanize=0.2, seed=42)
+        self.assertTrue(res["validation"]["ok"])
+        self.assertGreater(res["note_count"], 0)
+        self.assertGreater(res["measure_count"], 0)
+        self.assertIn("<mei", res["mei_xml"])
+        self.assertIn("<score-partwise", res["musicxml"])
+        self.assertEqual(len(res["playback_events"]), res["note_count"])
+
+        midi_bytes = base64.b64decode(res["midi_b64"])
+        self.assertTrue(midi_bytes.startswith(b"MThd"))
+        parsed = parse_midi(midi_bytes)
+        self.assertEqual(verify_midi(parsed), [])
+        self.assertEqual(len(midi_bytes), res["midi_size_bytes"])
+
+    def test_convert_musicxml_and_mxl_archive(self) -> None:
+        xml_path = REPO_ROOT / "examples" / "piano_polyphonic.musicxml"
+        xml_bytes = xml_path.read_bytes()
+
+        res_xml = convert_bytes_for_web("piano_polyphonic.musicxml", xml_bytes, profile="piano")
+        self.assertTrue(res_xml["validation"]["ok"])
+        self.assertGreater(res_xml["note_count"], 0)
+        midi_bytes = base64.b64decode(res_xml["midi_b64"])
+        self.assertEqual(verify_midi(parse_midi(midi_bytes)), [])
+
+        # Wrap the same MusicXML inside a standard compressed .mxl container
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mxl_path = Path(tmpdir) / "piano.mxl"
+            container_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                "<container><rootfiles>"
+                '<rootfile full-path="score.musicxml"/>'
+                "</rootfiles></container>"
+            )
+            with zipfile.ZipFile(mxl_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("META-INF/container.xml", container_xml)
+                zf.writestr("score.musicxml", xml_bytes)
+            res_mxl = convert_bytes_for_web("piano.mxl", mxl_path.read_bytes())
+
+        self.assertEqual(res_mxl["note_count"], res_xml["note_count"])
+        self.assertEqual(res_mxl["measure_count"], res_xml["measure_count"])
+
+    def test_profile_and_tempo_overrides(self) -> None:
+        src = REPO_ROOT / "examples" / "solo_trumpet_expressive.json"
+        payload = json.loads(src.read_text(encoding="utf-8"))
+        # Remove explicit tempo marks so default_bpm governs playback speed
+        payload["tempo_marks"] = []
+        data = json.dumps(payload).encode("utf-8")
+
+        slow = convert_bytes_for_web(src.name, data, profile="piano", default_bpm=60.0)
+        fast = convert_bytes_for_web(src.name, data, profile="trumpet_bb", default_bpm=120.0, humanize=0.35)
+        self.assertGreater(slow["duration_seconds"], fast["duration_seconds"] * 1.5)
+        self.assertTrue(all(ev["program"] == 0 for ev in slow["playback_events"]))
+        self.assertTrue(all(ev["program"] == 56 for ev in fast["playback_events"]))
+
+    def test_rejects_pdf_with_cli_hint(self) -> None:
+        with self.assertRaises(ValueError) as ctx:
+            convert_bytes_for_web("concerto.pdf", b"%PDF-1.4 dummy")
+        self.assertIn("sheet2midi[omr,pdf]", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

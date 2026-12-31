@@ -37,6 +37,10 @@
 
 ---
 
+### Try It Live in Your Browser
+
+Open **[sheet2midi Studio on GitHub Pages](https://gabrielrw.github.io/sheet2midi/)** to convert MusicXML (`.musicxml`, `.xml`), compressed MXL (`.mxl`), and ScoreIR JSON (`.json`) into expressive SMF Type 1 MIDI with zero server uploads. The studio runs `sheet2midi` directly in WebAssembly via Pyodide, previews engraved sheet music using Verovio WASM, and plays back notes with a built in WebAudio synthesizer (including `CC64` sustain pedal handling). PDF and image scan OMR remain available via the local CLI (`pip install "sheet2midi[omr,pdf]"`).
+
 ### 📰 What's new
 
 * **v0.5.0** · Added **Verovio ready MEI 5 export** (`sheet2midi export-mei`) with stable `xml:id` note and measure anchors, `tstamp` breath marks placed cleanly after notes, slurs, dynamics, articulations, and fermatas. Fixed `HomrBackend.recognize_pages()` to collect `.musicxml` outputs written beside rendered PNGs and merge multi page PDFs into a single continuous `ScoreIR`, added `onnxruntime>=1.18` to the `[omr]` extra, and fixed dotted duration and `<breath-mark>` round tripping in `export-xml`.
