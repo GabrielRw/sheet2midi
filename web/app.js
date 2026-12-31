@@ -263,6 +263,7 @@ async function runConversion() {
   try {
     const profile = el("profile-select").value || "auto";
     const humanize = parseFloat(el("humanize-range").value || "0");
+    const pianoPedal = Boolean(el("piano-pedal-toggle").checked);
     const rawBpm = el("bpm-input").value.trim();
     const bpm = rawBpm ? parseFloat(rawBpm) : null;
 
@@ -270,6 +271,7 @@ async function runConversion() {
     state.pyodide.globals.set("_in_bytes", state.currentInput.bytes);
     state.pyodide.globals.set("_in_profile", profile);
     state.pyodide.globals.set("_in_humanize", humanize);
+    state.pyodide.globals.set("_in_piano_pedal", pianoPedal);
     state.pyodide.globals.set("_in_bpm", bpm);
 
     const outJson = await state.pyodide.runPythonAsync(`
@@ -278,6 +280,7 @@ res = convert_bytes_for_web(
     bytes(_in_bytes),
     profile=_in_profile,
     humanize=_in_humanize,
+    piano_pedal=bool(_in_piano_pedal),
     default_bpm=_in_bpm,
 )
 json.dumps(res)
@@ -304,6 +307,31 @@ function updateUI(res) {
   el("stat-notes").textContent = String(res.note_count);
   el("stat-duration").textContent = formatSeconds(res.duration_seconds);
   el("stat-size").textContent = formatBytes(res.midi_size_bytes);
+
+  // Show piano only humanize and sustain pedal controls exclusively for piano scores or profiles
+  const pianoControls = el("piano-controls");
+  const pianoNote = el("piano-only-note");
+  const pedalBadge = el("pedal-badge");
+  if (res.has_piano) {
+    pianoControls.hidden = false;
+    pianoNote.hidden = true;
+    pedalBadge.hidden = false;
+    if (res.pedal_source === "score") {
+      pedalBadge.textContent = `Pedal: Score lag CC64 (${res.pedal_event_count})`;
+      pedalBadge.className = "status-pill status-ok";
+    } else if (res.pedal_source === "auto") {
+      pedalBadge.textContent = `Pedal: Auto lag CC64 (${res.pedal_event_count})`;
+      pedalBadge.className = "status-pill status-ok";
+    } else {
+      pedalBadge.textContent = "Pedal: Off";
+      pedalBadge.className = "status-pill status-idle";
+    }
+  } else {
+    pianoControls.hidden = true;
+    pianoNote.hidden = false;
+    pedalBadge.hidden = true;
+    pedalBadge.textContent = "";
+  }
 
   const badge = el("validation-badge");
   const errCount = res.validation.errors.length;
@@ -563,6 +591,12 @@ function bindEvents() {
 
   el("humanize-range").addEventListener("input", (ev) => {
     el("humanize-value").textContent = parseFloat(ev.target.value).toFixed(2);
+  });
+  el("humanize-range").addEventListener("change", () => {
+    if (state.currentInput && state.pyReady) runConversion();
+  });
+  el("piano-pedal-toggle").addEventListener("change", () => {
+    if (state.currentInput && state.pyReady) runConversion();
   });
 
   el("convert-btn").addEventListener("click", runConversion);

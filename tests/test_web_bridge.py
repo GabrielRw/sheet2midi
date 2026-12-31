@@ -73,11 +73,42 @@ class TestWebBridge(unittest.TestCase):
         payload["tempo_marks"] = []
         data = json.dumps(payload).encode("utf-8")
 
-        slow = convert_bytes_for_web(src.name, data, profile="piano", default_bpm=60.0)
-        fast = convert_bytes_for_web(src.name, data, profile="trumpet_bb", default_bpm=120.0, humanize=0.35)
+        slow = convert_bytes_for_web(src.name, data, profile="piano", default_bpm=60.0, humanize=0.5)
+        fast = convert_bytes_for_web(src.name, data, profile="trumpet_bb", default_bpm=120.0, humanize=0.5)
         self.assertGreater(slow["duration_seconds"], fast["duration_seconds"] * 1.5)
         self.assertTrue(all(ev["program"] == 0 for ev in slow["playback_events"]))
         self.assertTrue(all(ev["program"] == 56 for ev in fast["playback_events"]))
+        # Humanize applies only when piano is active
+        self.assertTrue(slow["has_piano"])
+        self.assertEqual(slow["piano_humanize_applied"], 0.5)
+        self.assertFalse(fast["has_piano"])
+        self.assertEqual(fast["piano_humanize_applied"], 0.0)
+        self.assertEqual(fast["pedal_source"], "none")
+        self.assertEqual(fast["pedal_event_count"], 0)
+
+    def test_piano_auto_syncopated_lag_pedal_and_toggle(self) -> None:
+        src = REPO_ROOT / "examples" / "bach_prelude_c_bwv846.json"
+        payload = json.loads(src.read_text(encoding="utf-8"))
+        # With written pedals intact
+        res_score = convert_bytes_for_web(src.name, json.dumps(payload).encode("utf-8"), piano_pedal=True, humanize=0.25)
+        self.assertTrue(res_score["has_piano"])
+        self.assertEqual(res_score["pedal_source"], "score")
+        self.assertGreater(res_score["pedal_event_count"], 10)
+
+        # Toggle pedal off
+        res_off = convert_bytes_for_web(src.name, json.dumps(payload).encode("utf-8"), piano_pedal=False, humanize=0.25)
+        self.assertEqual(res_off["pedal_source"], "off")
+        self.assertEqual(res_off["pedal_event_count"], 0)
+
+        # Strip written pedals to verify harmony aware auto syncopated lag pedaling
+        for part in payload["parts"]:
+            part["pedals"] = []
+        res_auto = convert_bytes_for_web(src.name, json.dumps(payload).encode("utf-8"), piano_pedal=True, humanize=0.25)
+        self.assertTrue(res_auto["has_piano"])
+        self.assertEqual(res_auto["pedal_source"], "auto")
+        self.assertGreaterEqual(res_auto["pedal_event_count"], 20)
+        midi_bytes = base64.b64decode(res_auto["midi_b64"])
+        self.assertEqual(verify_midi(parse_midi(midi_bytes)), [])
 
     def test_rejects_pdf_with_cli_hint(self) -> None:
         with self.assertRaises(ValueError) as ctx:

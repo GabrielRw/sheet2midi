@@ -11,7 +11,7 @@ from typing import Any
 from . import __version__
 from .ingest.musicxml import load_musicxml
 from .midi.smf import write_midi
-from .profiles import PROFILES
+from .profiles import PROFILES, resolve_profile
 from .realize.performance import realize_score
 from .schema import ScoreIR
 from .verify.audit_render import export_mei, export_musicxml
@@ -81,6 +81,7 @@ def convert_bytes_for_web(
     *,
     profile: str | None = None,
     humanize: float = 0.0,
+    piano_pedal: bool = True,
     default_bpm: float | None = None,
     seed: int = 42,
 ) -> dict[str, Any]:
@@ -119,7 +120,20 @@ def convert_bytes_for_web(
                 raise ValueError(f"Unknown instrument profile: {chosen!r}")
             profile_overrides = {part.id: chosen for part in score.parts}
 
+        has_piano = False
+        has_score_pedals = False
+        for part in score.parts:
+            override = profile_overrides.get(part.id) if profile_overrides else None
+            resolved = resolve_profile(override or part.instrument)
+            if resolved.supports_pedal:
+                has_piano = True
+                if part.pedals:
+                    has_score_pedals = True
+
         humanize_val = max(0.0, min(1.0, float(humanize)))
+        effective_humanize = humanize_val if has_piano else 0.0
+        use_pedal = bool(piano_pedal) if has_piano else False
+
         bpm_val: float | None = None
         if default_bpm is not None and float(default_bpm) > 0:
             bpm_val = max(20.0, min(320.0, float(default_bpm)))
@@ -127,9 +141,11 @@ def convert_bytes_for_web(
         perf = realize_score(
             score,
             profile_overrides=profile_overrides,
-            humanize=humanize_val,
+            humanize=effective_humanize,
             default_bpm=bpm_val,
             seed=int(seed),
+            piano_auto_pedal=use_pedal,
+            suppress_pedal=has_piano and not use_pedal,
         )
         midi_bytes = write_midi(perf)
 
@@ -171,6 +187,17 @@ def convert_bytes_for_web(
     playback_events.sort(key=lambda ev: (ev["start_s"], ev["pitch"], ev["channel"]))
     pedal_events.sort(key=lambda ev: (ev["time_s"], ev["channel"]))
 
+    if not has_piano:
+        pedal_source = "none"
+    elif not use_pedal:
+        pedal_source = "off"
+    elif has_score_pedals:
+        pedal_source = "score"
+    elif pedal_events:
+        pedal_source = "auto"
+    else:
+        pedal_source = "none"
+
     max_measure = max((len(p.measures) for p in score.parts), default=0)
 
     return {
@@ -182,6 +209,10 @@ def convert_bytes_for_web(
         "note_count": len(playback_events),
         "duration_seconds": round(float(perf.duration_seconds), 3),
         "midi_size_bytes": len(midi_bytes),
+        "has_piano": has_piano,
+        "piano_humanize_applied": effective_humanize,
+        "pedal_source": pedal_source,
+        "pedal_event_count": len(pedal_events),
         "validation": {
             "ok": report.ok,
             "errors": [i.to_dict() for i in report.errors],
