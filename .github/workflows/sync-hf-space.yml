@@ -1,0 +1,38 @@
+name: Sync Hugging Face OMR Space
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "space/**"
+      - "src/**"
+      - "pyproject.toml"
+      - "scripts/deploy_hf_space.py"
+      - ".github/workflows/sync-hf-space.yml"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    name: Sync HF Docker Space
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Stage Space bundle
+        run: python scripts/deploy_hf_space.py --dry-run --out /tmp/hf_stage
+
+      - name: Deploy to Hugging Face Spaces when HF_TOKEN is set
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "HF_TOKEN secret is not configured yet. Staging succeeded; add HF_TOKEN in repo secrets to enable automatic deployment."
+            exit 0
+          fi
+          python -m pip install --upgrade huggingface_hub
+          python scripts/deploy_hf_space.py --out /tmp/hf_stage

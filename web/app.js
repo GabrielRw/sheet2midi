@@ -234,15 +234,135 @@ async function loadSample(filename) {
   }
 }
 
+const DEFAULT_OMR_ENDPOINT = "https://gabrielrw-sheet2midi-omr.hf.space";
+const MAX_OMR_BYTES = 10 * 1024 * 1024;
+const OMR_EXTENSIONS = [".pdf", ".png", ".jpg", ".jpeg", ".webp"];
+
+function getOmrEndpoint() {
+  const input = el("omr-endpoint-input");
+  const raw = (input ? input.value : DEFAULT_OMR_ENDPOINT).trim().replace(/\/+$/, "");
+  return raw || DEFAULT_OMR_ENDPOINT;
+}
+
+function setOmrStatus(text, isError = false, isOk = false) {
+  const s = el("omr-status");
+  if (s) {
+    s.textContent = text;
+    s.style.color = isError ? "var(--err-ink)" : isOk ? "var(--ok-ink)" : "var(--muted)";
+  }
+  const pill = el("omr-pill");
+  if (pill) {
+    if (isOk) {
+      pill.textContent = "Online";
+      pill.className = "badge";
+    } else if (isError) {
+      pill.textContent = "Offline";
+      pill.className = "badge badge-neutral";
+    }
+  }
+}
+
+async function testOmrEndpoint() {
+  const endpoint = getOmrEndpoint();
+  try {
+    localStorage.setItem("s2m_omr_endpoint", endpoint);
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+  setOmrStatus("Checking OMR engine health...");
+  const btn = el("omr-test-btn");
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch(`${endpoint}/health`);
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const info = await resp.json();
+    const backends = Array.isArray(info.backends) && info.backends.length ? info.backends.join(", ") : "none";
+    setOmrStatus(`OMR engine ready (${backends}, max ${info.limits?.max_pages ?? 5} pages).`, false, true);
+  } catch (err) {
+    setOmrStatus(
+      `OMR endpoint unreachable (${err.message || err}). Ensure GabrielRw/sheet2midi-omr Space is running or use local CLI.`,
+      true,
+      false
+    );
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function runRemoteOmr(file) {
+  if (file.size > MAX_OMR_BYTES) {
+    showError("File exceeds the 10 MB free tier limit. Please compress or split the PDF to 5 pages or fewer.");
+    return;
+  }
+  if (!state.pyReady) {
+    showError("Python WebAssembly engine is still loading. Wait a moment and drop the file again.");
+    return;
+  }
+
+  const endpoint = getOmrEndpoint();
+  const solo = Boolean(el("omr-solo-toggle")?.checked);
+  const preprocess = Boolean(el("omr-preprocess-toggle")?.checked);
+  const convertBtn = el("convert-btn");
+  convertBtn.disabled = true;
+  convertBtn.textContent = "Recognizing sheet...";
+  setStatus("Recognizing PDF/photo...", "loading");
+  setOmrStatus("Waking OMR engine and recognizing sheet music (usually 10 to 30s)...");
+  showError("");
+
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("solo", String(solo));
+    form.append("preprocess", String(preprocess));
+    form.append("max_pages", "5");
+
+    const resp = await fetch(`${endpoint}/api/omr`, {
+      method: "POST",
+      body: form
+    });
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const errJson = await resp.json();
+        if (errJson && errJson.detail) detail = String(errJson.detail);
+      } catch {
+        // Ignore non JSON error body
+      }
+      throw new Error(detail);
+    }
+
+    const data = await resp.json();
+    const scoreBytes = new TextEncoder().encode(JSON.stringify(data.score));
+    state.currentInput = { filename: `${baseStem(file.name)}.json`, bytes: scoreBytes };
+    setOmrStatus(
+      `Recognized ${file.name} in ${data.elapsed_s}s (${data.flagged_measures?.length || 0} flagged bars).`,
+      false,
+      true
+    );
+    await runConversion();
+    setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
+  } catch (err) {
+    console.error(err);
+    setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
+    setOmrStatus(`OMR failed: ${err.message || err}`, true, false);
+    showError(
+      `PDF/photo OMR could not complete (${err.message || err}). ` +
+      'Make sure the OMR Space is online, or run locally: pip install "sheet2midi[omr,pdf]" && sheet2midi convert score.pdf -o out.mid'
+    );
+  } finally {
+    convertBtn.disabled = !state.currentInput;
+    convertBtn.textContent = "Convert to MIDI";
+  }
+}
+
 async function handleFile(file) {
   if (!file) return;
   showError("");
   const lower = file.name.toLowerCase();
-  if (lower.endsWith(".pdf") || lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp")) {
-    showError(
-      'PDF and image OMR run locally via CLI: pip install "sheet2midi[omr,pdf]" && sheet2midi convert score.pdf -o out.mid. ' +
-      "This browser studio converts MusicXML (.musicxml, .xml), MXL (.mxl), and ScoreIR JSON (.json)."
-    );
+  if (OMR_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
+    await runRemoteOmr(file);
     return;
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -638,6 +758,27 @@ function bindEvents() {
 
   el("prev-page").addEventListener("click", () => showVerovioPage(state.verovioPage - 1));
   el("next-page").addEventListener("click", () => showVerovioPage(state.verovioPage + 1));
+
+  const omrInput = el("omr-endpoint-input");
+  if (omrInput) {
+    try {
+      const saved = localStorage.getItem("s2m_omr_endpoint");
+      if (saved) omrInput.value = saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    omrInput.addEventListener("change", () => {
+      try {
+        localStorage.setItem("s2m_omr_endpoint", getOmrEndpoint());
+      } catch {
+        // Ignore storage access errors
+      }
+    });
+  }
+  const omrTestBtn = el("omr-test-btn");
+  if (omrTestBtn) {
+    omrTestBtn.addEventListener("click", testOmrEndpoint);
+  }
 }
 
 window.addEventListener("DOMContentLoaded", () => {

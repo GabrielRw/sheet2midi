@@ -40,9 +40,9 @@
         </div>
 
         <label id="drop-zone" class="drop-zone" for="file-input">
-          <input id="file-input" type="file" accept=".musicxml,.xml,.mxl,.json" hidden />
+          <input id="file-input" type="file" accept=".musicxml,.xml,.mxl,.json,.pdf,.png,.jpg,.jpeg,.webp" hidden />
           <span class="drop-icon" aria-hidden="true">↑</span>
-          <strong>Drop MusicXML, MXL, or ScoreIR JSON</strong>
+          <strong>Drop MusicXML, MXL, ScoreIR, PDF, or Sheet Photo</strong>
           <span class="muted">or click to choose a file from your device</span>
         </label>
 
@@ -64,14 +64,49 @@
           </div>
         </div>
 
-        <div class="info-callout" role="note">
-          <strong>Need PDF or image scan OMR?</strong>
-          <p>
-            This static browser version runs the pure Python core engine privately in WebAssembly.
-            For scanned PDF or photo recognition, install locally:
-          </p>
-          <code>pip install "sheet2midi[omr,pdf]" &amp;&amp; sheet2midi convert score.pdf -o out.mid</code>
-        </div>
+        <details class="omr-settings">
+          <summary>
+            <span>PDF &amp; Photo OMR Engine</span>
+            <span id="omr-pill" class="badge badge-neutral">Free HF Space</span>
+          </summary>
+          <div class="omr-body">
+            <p class="hint">
+              MusicXML, MXL, and ScoreIR run 100% locally in WebAssembly. PDFs and sheet photos
+              (up to 5 pages, 10 MB) are recognized by the free Hugging Face Docker Space (<code>homr</code>),
+              then rendered and played locally in your browser.
+            </p>
+            <label class="toggle-field omr-toggle" for="omr-solo-toggle">
+              <input id="omr-solo-toggle" type="checkbox" />
+              <span>
+                <strong>Solo instrument mode</strong>
+                <span class="hint">Cleaner single staff filtering for trumpet, flute, violin, or clarinet parts.</span>
+              </span>
+            </label>
+            <label class="toggle-field omr-toggle" for="omr-preprocess-toggle">
+              <input id="omr-preprocess-toggle" type="checkbox" checked />
+              <span>
+                <strong>Enhance scan contrast</strong>
+                <span class="hint">Recommended for faint scans and smartphone photos.</span>
+              </span>
+            </label>
+            <div class="field omr-endpoint-field">
+              <label for="omr-endpoint-input">OMR API endpoint</label>
+              <div class="omr-endpoint-row">
+                <input
+                  id="omr-endpoint-input"
+                  type="url"
+                  value="https://gabrielrw-sheet2midi-omr.hf.space"
+                  placeholder="https://gabrielrw-sheet2midi-omr.hf.space"
+                />
+                <button id="omr-test-btn" type="button" class="btn-secondary">Test</button>
+              </div>
+              <span id="omr-status" class="hint">First request after idle wakes the free CPU Space (~20s).</span>
+            </div>
+            <p class="hint omr-cli-note">
+              Prefer offline OMR? <code>pip install "sheet2midi[omr,pdf]" &amp;&amp; sheet2midi convert score.pdf -o out.mid</code>
+            </p>
+          </div>
+        </details>
       </div>
 
       <div class="card">
