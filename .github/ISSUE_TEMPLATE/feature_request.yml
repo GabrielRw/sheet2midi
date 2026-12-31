@@ -1,0 +1,26 @@
+name: Feature request
+description: Propose a planned capability or improvement
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Motivation and problem
+      description: What user or engineering problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed design
+      description: Outline the API, CLI surface, data flow, and acceptance criteria.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Alternatives and trade offs
+      description: Mention any alternatives considered and known risks.
+    validations:
+      required: false

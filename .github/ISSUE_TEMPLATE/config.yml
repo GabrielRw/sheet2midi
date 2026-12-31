@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Architecture Decision Records
+    url: https://github.com/GabrielRw/sheet2midi/tree/main/docs/decisions
+    about: Browse existing technical decisions in the repository.
+  - name: Experiment Registry
+    url: https://github.com/GabrielRw/sheet2midi/tree/main/experiments
+    about: Browse tracked model metrics, splits, seeds, and reproduction commands.

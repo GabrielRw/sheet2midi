@@ -1,0 +1,26 @@
+name: Technical decision (ADR)
+description: Record an architecture, modeling, or tooling decision
+title: "decision: "
+labels: ["decision"]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Facts, benchmarks, and constraints driving this decision.
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: Decision
+      description: State the chosen option clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: consequences
+    attributes:
+      label: Consequences and revisit criteria
+      description: List positive effects, trade offs, and what evidence would trigger revisiting it.
+    validations:
+      required: true

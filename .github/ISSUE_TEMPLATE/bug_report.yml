@@ -1,0 +1,27 @@
+name: Bug report
+description: Report a reproducible bug in sheet2midi
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem summary
+      description: Clearly describe what went wrong and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Include exact CLI command, input fixture, or Python snippet.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, installed extras (`omr`, `smt`, `pdf`, `render`, `timestral`), and backend.
+    validations:
+      required: false
