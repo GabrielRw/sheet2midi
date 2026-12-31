@@ -40,4 +40,8 @@ python_version = "3.10"
 ignore_missing_imports = true
 warn_unused_ignores = false
 check_untyped_defs = true
-exclude = ["src/sheet2midi/ingest/_smt_arch\\.py"]
+exclude = ["_smt_arch\\.py$"]
+
+[[tool.mypy.overrides]]
+module = ["sheet2midi.ingest._smt_arch"]
+ignore_errors = true
