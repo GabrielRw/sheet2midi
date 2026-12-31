@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>sheet2midi Studio: Browser Sheet Music to Expressive MIDI</title>
+  <title>sheet2midi</title>
   <meta
     name="description"
-    content="Convert MusicXML, MXL, and ScoreIR files into expressive SMF Type 1 MIDI privately inside your browser using Pyodide and Verovio WASM."
+    content="Convert PDFs, sheet photos, MusicXML, and MXL files into expressive MIDI in your browser."
   />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2318181b'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='38' fill='%23fde68a'%3E%E2%99%AA%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
@@ -20,279 +20,127 @@
     <div class="header-inner">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">♪</span>
-        <div>
-          <h1>sheet2midi Studio</h1>
-          <p class="subtitle">100% client side MusicXML, MXL, and ScoreIR to expressive MIDI</p>
-        </div>
+        <h1>sheet2midi</h1>
       </div>
       <div class="header-meta">
-        <span id="engine-status" class="status-pill status-loading">Loading Python engine...</span>
+        <span id="engine-status" class="status-pill status-loading">Loading...</span>
         <a class="ghost-link" href="https://github.com/GabrielRw/sheet2midi" target="_blank" rel="noopener">GitHub</a>
       </div>
     </div>
   </header>
 
   <main class="workspace">
-    <section class="panel controls-panel" aria-label="Input and conversion settings">
-      <div class="card">
-        <div class="card-head">
-          <h2>1. Load Score</h2>
-          <span class="badge">Private · Zero uploads</span>
-        </div>
-
+    <section class="panel controls-panel" aria-label="Score input and export">
+      <div class="card control-card">
         <label id="drop-zone" class="drop-zone" for="file-input">
           <input id="file-input" type="file" accept=".musicxml,.xml,.mxl,.json,.pdf,.png,.jpg,.jpeg,.webp" hidden />
           <span class="drop-icon" aria-hidden="true">↑</span>
-          <strong>Drop MusicXML, MXL, ScoreIR, PDF, or Sheet Photo</strong>
-          <span class="muted">or click to choose a file from your device</span>
+          <strong>Drop sheet music</strong>
+          <span class="muted">PDF, photo, MusicXML, or MXL</span>
         </label>
 
         <div id="omr-progress-box" class="omr-progress-box" hidden>
           <div class="omr-progress-head">
-            <span id="omr-progress-label" class="omr-progress-label">Queued...</span>
+            <span id="omr-progress-label" class="omr-progress-label">Scanning...</span>
             <button id="omr-cancel-btn" type="button" class="btn-link">Cancel</button>
           </div>
           <progress id="omr-progress-bar" class="omr-progress-bar" max="100" value="0"></progress>
         </div>
 
-        <div class="sample-section">
-          <span class="section-label">Try a bundled sample</span>
-          <div class="sample-grid">
-            <button type="button" class="sample-btn" data-sample="solo_trumpet_expressive.json" data-label="Expressive Trumpet Study">
-              Trumpet Study
-            </button>
-            <button type="button" class="sample-btn" data-sample="bach_prelude_c_bwv846.json" data-label="Bach Prelude in C (BWV 846)">
-              Bach BWV 846
-            </button>
-            <button type="button" class="sample-btn" data-sample="satie_gymnopedie_1.json" data-label="Satie Gymnopedie No. 1">
-              Satie Gymnopedie 1
-            </button>
-            <button type="button" class="sample-btn" data-sample="piano_polyphonic.musicxml" data-label="Polyphonic Piano (MusicXML)">
-              Piano MusicXML
-            </button>
-          </div>
-        </div>
-
-        <details class="omr-settings">
-          <summary>
-            <span>PDF &amp; Photo OMR Engine</span>
-            <span id="omr-pill" class="badge badge-neutral">Free HF Space</span>
-          </summary>
-          <div class="omr-body">
-            <div class="field omr-endpoint-field">
-              <label for="omr-mode-select">OMR execution mode</label>
-              <select id="omr-mode-select">
-                <option value="remote">Free HF Space (homr, multi staff &amp; scans)</option>
-                <option value="local">Browser Local (WASM ONNX, zero uploads Beta)</option>
-              </select>
-            </div>
-
-            <div id="omr-remote-panel" class="omr-subpanel">
-              <p class="hint">
-                PDFs and sheet photos (up to 5 pages, 10 MB) are queued asynchronously on the free Hugging Face Docker Space (<code>homr</code>),
-                then rendered and played locally in your browser.
-              </p>
-              <label class="toggle-field omr-toggle" for="omr-solo-toggle">
-                <input id="omr-solo-toggle" type="checkbox" />
-                <span>
-                  <strong>Solo instrument mode</strong>
-                  <span class="hint">Cleaner single staff filtering for trumpet, flute, violin, or clarinet parts.</span>
-                </span>
-              </label>
-              <label class="toggle-field omr-toggle" for="omr-preprocess-toggle">
-                <input id="omr-preprocess-toggle" type="checkbox" checked />
-                <span>
-                  <strong>Enhance scan contrast</strong>
-                  <span class="hint">Recommended for faint scans and smartphone photos.</span>
-                </span>
-              </label>
-              <div class="field omr-endpoint-field">
-                <label for="omr-endpoint-input">OMR API endpoint</label>
-                <div class="omr-endpoint-row">
-                  <input
-                    id="omr-endpoint-input"
-                    type="url"
-                    value="https://gabrielrw-sheet2midi-omr.hf.space"
-                    placeholder="https://gabrielrw-sheet2midi-omr.hf.space"
-                  />
-                  <button id="omr-test-btn" type="button" class="btn-secondary">Test</button>
-                </div>
-                <span id="omr-status" class="hint">First request after idle wakes the free CPU Space (~20s).</span>
-              </div>
-            </div>
-
-            <div id="omr-local-panel" class="omr-subpanel" hidden>
-              <p class="hint">
-                Runs quantized SMT single staff recognition 100% inside your browser via <code>onnxruntime-web</code> and <code>pdf.js</code>.
-                Zero bytes leave your device. Weights are cached locally after the first download.
-              </p>
-              <div class="field omr-endpoint-field">
-                <label for="omr-local-url-input">Local ONNX model base URL</label>
-                <div class="omr-endpoint-row">
-                  <input
-                    id="omr-local-url-input"
-                    type="url"
-                    value="https://huggingface.co/GabrielRw/sheet2midi-smt-onnx/resolve/main"
-                    placeholder="https://huggingface.co/GabrielRw/sheet2midi-smt-onnx/resolve/main"
-                  />
-                  <button id="omr-cache-clear-btn" type="button" class="btn-secondary">Clear cache</button>
-                </div>
-                <span id="omr-local-cache-status" class="hint">Model cache not checked yet.</span>
-              </div>
-            </div>
-
-            <p class="hint omr-cli-note">
-              Prefer offline OMR? <code>pip install "sheet2midi[omr,pdf]" &amp;&amp; sheet2midi convert score.pdf -o out.mid</code>
-            </p>
-          </div>
-        </details>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h2>2. Realization Settings</h2>
+        <div class="sample-row" role="group" aria-label="Sample scores">
+          <button type="button" class="sample-btn" data-sample="solo_trumpet_expressive.json">Trumpet</button>
+          <button type="button" class="sample-btn" data-sample="bach_prelude_c_bwv846.json">Bach Piano</button>
+          <button type="button" class="sample-btn" data-sample="satie_gymnopedie_1.json">Satie Piano</button>
         </div>
 
         <div class="field">
-          <label for="profile-select">Instrument profile</label>
+          <label for="profile-select">Instrument</label>
           <select id="profile-select" disabled>
             <option value="auto">Auto (from score)</option>
           </select>
         </div>
 
-        <div id="piano-controls" class="piano-controls" hidden>
-          <div class="piano-controls-head">
-            <span>Piano Expression &amp; Pedal</span>
-            <span class="badge">Piano only</span>
-          </div>
-
-          <label class="toggle-field" for="piano-pedal-toggle">
-            <input id="piano-pedal-toggle" type="checkbox" checked />
-            <span>
-              <strong>Sustain pedal (syncopated lag CC64)</strong>
-              <span class="hint">Uses written pedals with syncopated lag (+24ms lift, +70ms catch) or adds harmony aware pedals automatically.</span>
-            </span>
+        <div id="piano-controls" class="piano-toggle-wrap" hidden>
+          <label class="toggle-field" for="piano-expressive-toggle">
+            <input id="piano-expressive-toggle" type="checkbox" checked />
+            <span>Expressive piano and sustain pedal</span>
           </label>
-
-          <div class="field" style="margin-bottom: 0;">
-            <div class="field-row">
-              <label for="humanize-range">Piano humanize</label>
-              <span id="humanize-value" class="mono-value">0.25</span>
-            </div>
-            <input id="humanize-range" type="range" min="0" max="1" step="0.05" value="0.25" />
-            <span class="hint">Warm left hand sustain, subtle chord micro roll, and natural micro timing (piano only).</span>
-          </div>
         </div>
 
-        <p id="piano-only-note" class="hint piano-note">
-          Piano only controls appear automatically when a piano score or piano profile is selected.
-        </p>
-
-        <div class="field">
-          <label for="bpm-input">Fallback tempo (BPM, optional)</label>
-          <input id="bpm-input" type="number" min="20" max="320" step="1" placeholder="Use score tempo" />
-          <span class="hint">Applies when the score has no explicit tempo mark</span>
-        </div>
-
-        <button id="convert-btn" type="button" class="btn-primary" disabled>
-          Convert to MIDI
+        <button id="dl-midi" type="button" class="btn-primary" disabled>
+          Download MIDI
         </button>
 
         <p id="error-banner" class="error-banner" hidden role="alert"></p>
-      </div>
 
-      <div class="card">
-        <div class="card-head">
-          <h2>3. Export</h2>
-        </div>
-        <div class="download-row">
-          <button id="dl-midi" type="button" class="btn-secondary" disabled>Download .mid</button>
-          <button id="dl-mei" type="button" class="btn-secondary" disabled>Download .mei</button>
-          <button id="dl-xml" type="button" class="btn-secondary" disabled>Download .musicxml</button>
-        </div>
+        <details class="more-options">
+          <summary>More options</summary>
+          <div class="more-body">
+            <div class="field">
+              <label for="bpm-input">Tempo override (BPM)</label>
+              <input id="bpm-input" type="number" min="20" max="320" step="1" placeholder="Use score tempo" />
+            </div>
+
+            <div class="field">
+              <label for="omr-mode-select">PDF and photo scan mode</label>
+              <select id="omr-mode-select">
+                <option value="remote">Cloud (Multi staff and scans)</option>
+                <option value="local">In browser (Private single staff Beta)</option>
+              </select>
+            </div>
+
+            <div class="extra-exports">
+              <button id="dl-xml" type="button" class="btn-link" disabled>Export MusicXML</button>
+              <button id="dl-mei" type="button" class="btn-link" disabled>Export MEI</button>
+            </div>
+          </div>
+        </details>
       </div>
     </section>
 
-    <section class="panel preview-panel" aria-label="Score preview, playback, and diagnostics">
-      <div class="card stats-card">
+    <section class="panel preview-panel" aria-label="Score player and preview">
+      <div class="card player-card">
         <div class="score-title-row">
           <div>
-            <h2 id="score-title">No score loaded yet</h2>
-            <p id="score-subtitle" class="muted">Select a sample or drop a MusicXML, MXL, or ScoreIR file to begin.</p>
+            <h2 id="score-title">No score loaded</h2>
+            <p id="score-subtitle" class="muted">Choose a sample or drop a file to start.</p>
           </div>
-          <span id="validation-badge" class="status-pill status-idle">Waiting</span>
+          <button id="validation-badge" type="button" class="status-pill status-idle badge-btn" hidden>Valid</button>
         </div>
 
-        <div class="stats-grid">
-          <div class="stat">
-            <span class="stat-label">Measures</span>
-            <strong id="stat-measures">0</strong>
-          </div>
-          <div class="stat">
-            <span class="stat-label">Notes</span>
-            <strong id="stat-notes">0</strong>
-          </div>
-          <div class="stat">
-            <span class="stat-label">Duration</span>
-            <strong id="stat-duration">0:00</strong>
-          </div>
-          <div class="stat">
-            <span class="stat-label">MIDI Size</span>
-            <strong id="stat-size">0 B</strong>
-          </div>
-        </div>
-      </div>
-
-      <div class="card player-card">
         <div class="player-row">
           <button id="play-btn" type="button" class="btn-play" disabled>Play</button>
           <div class="progress-wrap">
             <input id="seek-bar" type="range" min="0" max="100" step="0.1" value="0" disabled aria-label="Playback position" />
-            <div class="time-row">
-              <span id="time-elapsed" class="mono-value">0:00</span>
-              <span id="time-total" class="mono-value">0:00</span>
-            </div>
           </div>
+          <span class="time-inline mono-value">
+            <span id="time-elapsed">0:00</span> / <span id="time-total">0:00</span>
+          </span>
         </div>
-        <div class="player-meta-row">
-          <p class="hint player-note">
-            Built in WebAudio preview honors tempo changes, velocities, and sustain pedal (CC64).
-          </p>
-          <span id="pedal-badge" class="status-pill status-idle" hidden></span>
+
+        <div id="diag-drawer" class="diag-drawer" hidden>
+          <ul id="diag-list" class="diag-list"></ul>
         </div>
       </div>
 
       <div class="card engraving-card">
         <div class="card-head">
-          <h2>Engraved Preview (Verovio WASM)</h2>
+          <h2>Sheet Preview</h2>
           <div class="pager">
             <button id="prev-page" type="button" class="btn-icon" disabled aria-label="Previous page">‹</button>
-            <span id="page-indicator" class="mono-value">Page 0 / 0</span>
+            <span id="page-indicator" class="mono-value">0 / 0</span>
             <button id="next-page" type="button" class="btn-icon" disabled aria-label="Next page">›</button>
           </div>
         </div>
         <div id="engraving-container" class="engraving-container">
-          <p class="empty-state">Rendered sheet music appears here after conversion.</p>
+          <p class="empty-state">Rendered sheet music appears here.</p>
         </div>
-      </div>
-
-      <div class="card diagnostics-card">
-        <div class="card-head">
-          <h2>Validation Report</h2>
-          <span id="diag-summary" class="muted">No checks run</span>
-        </div>
-        <ul id="diag-list" class="diag-list">
-          <li class="muted">Structural invariants (beat sums, ties, slurs, ranges) are verified automatically on every conversion.</li>
-        </ul>
       </div>
     </section>
   </main>
 
   <footer class="site-footer">
-    <p>
-      Powered by <a href="https://github.com/GabrielRw/sheet2midi" target="_blank" rel="noopener">sheet2midi</a>
-      running locally via Pyodide WebAssembly and engraved with Verovio WASM. Hosted free on GitHub Pages.
-    </p>
+    <p>sheet2midi · Open source on <a href="https://github.com/GabrielRw/sheet2midi" target="_blank" rel="noopener">GitHub</a></p>
   </footer>
 </body>
 </html>

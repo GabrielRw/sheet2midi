@@ -1,5 +1,12 @@
-/* Client side sheet2midi Studio: Pyodide WASM + Verovio WASM + WebAudio player */
+/* Client side sheet2midi: Pyodide WASM + Verovio WASM + WebAudio player */
 "use strict";
+
+const DEFAULT_OMR_ENDPOINT = "https://gabrielrw-sheet2midi-omr.hf.space";
+const MAX_OMR_BYTES = 10 * 1024 * 1024;
+const OMR_EXTENSIONS = [".pdf", ".png", ".jpg", ".jpeg", ".webp"];
+const PIANO_PROFILES = new Set(["piano", "electric_piano", "harpsichord", "organ"]);
+
+const urlParams = new URLSearchParams(window.location.search);
 
 const state = {
   pyodide: null,
@@ -27,20 +34,16 @@ function formatSeconds(sec) {
   return `${m}:${String(r).padStart(2, "0")}`;
 }
 
-function formatBytes(n) {
-  if (!n) return "0 B";
-  if (n < 1024) return `${n} B`;
-  return `${(n / 1024).toFixed(1)} KB`;
-}
-
 function setStatus(text, kind) {
   const pill = el("engine-status");
+  if (!pill) return;
   pill.textContent = text;
   pill.className = `status-pill status-${kind}`;
 }
 
 function showError(msg) {
   const banner = el("error-banner");
+  if (!banner) return;
   if (!msg) {
     banner.hidden = true;
     banner.textContent = "";
@@ -76,19 +79,43 @@ function baseStem(name) {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+function getOmrEndpoint() {
+  const param = (urlParams.get("omr") || "").trim().replace(/\/+$/, "");
+  return param || DEFAULT_OMR_ENDPOINT;
+}
+
+function getLocalModelBaseUrl() {
+  const param = (urlParams.get("model") || "").trim().replace(/\/+$/, "");
+  if (param) return param;
+  return window.Sheet2MidiLocalOmr?.DEFAULT_MODEL_BASE_URL || "https://huggingface.co/GabrielRw/sheet2midi-smt-onnx/resolve/main";
+}
+
+function getOmrMode() {
+  const sel = el("omr-mode-select");
+  return sel && sel.value === "local" ? "local" : "remote";
+}
+
+function getPianoExpressionSettings() {
+  const toggle = el("piano-expressive-toggle");
+  const enabled = toggle ? Boolean(toggle.checked) : true;
+  return {
+    pianoPedal: enabled,
+    humanize: enabled ? 0.25 : 0.0
+  };
+}
+
 /* ---------- Pyodide Bootstrap ---------- */
 async function initPyodide() {
   try {
-    setStatus("Loading Python runtime...", "loading");
+    setStatus("Loading...", "loading");
     if (typeof loadPyodide !== "function") {
-      throw new Error("Pyodide script failed to load from CDN.");
+      throw new Error("Python runtime failed to load.");
     }
     const pyodide = await loadPyodide();
-    setStatus("Loading sheet2midi wheel...", "loading");
 
     const wheelResp = await fetch("./pkg/sheet2midi.whl");
     if (!wheelResp.ok) {
-      throw new Error(`Failed to fetch wheel (HTTP ${wheelResp.status}).`);
+      throw new Error(`Failed to fetch package (HTTP ${wheelResp.status}).`);
     }
     const wheelBuf = new Uint8Array(await wheelResp.arrayBuffer());
     pyodide.FS.writeFile("/tmp/sheet2midi.whl", wheelBuf);
@@ -107,10 +134,8 @@ if str(pkg_dir) not in sys.path:
 
 import sheet2midi
 from sheet2midi.web_bridge import convert_bytes_for_web, convert_ekern_for_web, list_web_profiles
-_s2m_version = sheet2midi.__version__
 `);
 
-    const version = pyodide.globals.get("_s2m_version");
     const profilesJson = await pyodide.runPythonAsync("json.dumps(list_web_profiles())");
     const profiles = JSON.parse(profilesJson);
 
@@ -126,14 +151,13 @@ _s2m_version = sheet2midi.__version__
 
     state.pyodide = pyodide;
     state.pyReady = true;
-    setStatus(`Ready · sheet2midi v${version}`, "ok");
+    setStatus("Ready", "ok");
 
-    // Preload the first sample so the studio is immediately interactive
     await loadSample("solo_trumpet_expressive.json");
   } catch (err) {
     console.error(err);
-    setStatus("Engine failed to load", "error");
-    showError(`Could not initialize Pyodide: ${err.message || err}`);
+    setStatus("Error", "error");
+    showError(`Could not initialize converter: ${err.message || err}`);
   }
 }
 
@@ -174,14 +198,14 @@ async function initVerovio() {
 function renderVerovio(meiXml) {
   const container = el("engraving-container");
   if (!meiXml) {
-    container.innerHTML = '<p class="empty-state">No MEI preview available.</p>';
-    el("page-indicator").textContent = "Page 0 / 0";
+    container.innerHTML = '<p class="empty-state">No preview available.</p>';
+    el("page-indicator").textContent = "0 / 0";
     el("prev-page").disabled = true;
     el("next-page").disabled = true;
     return;
   }
   if (!state.verovio) {
-    container.innerHTML = '<p class="empty-state">Loading Verovio engraver...</p>';
+    container.innerHTML = '<p class="empty-state">Loading preview...</p>';
     return;
   }
   try {
@@ -201,7 +225,7 @@ function renderVerovio(meiXml) {
     showVerovioPage(1);
   } catch (err) {
     console.warn("Verovio render error:", err);
-    container.innerHTML = `<p class="empty-state">Engraver could not render this MEI score (${err.message || err}). MIDI download still works.</p>`;
+    container.innerHTML = `<p class="empty-state">Preview unavailable (${err.message || err}). MIDI download still works.</p>`;
   }
 }
 
@@ -209,89 +233,13 @@ function showVerovioPage(pageNum) {
   if (!state.verovio || state.verovioPageCount < 1) return;
   const clamped = Math.max(1, Math.min(state.verovioPageCount, pageNum));
   state.verovioPage = clamped;
-  const svg = state.verovio.renderToSVG(clamped);
-  el("engraving-container").innerHTML = svg;
-  el("page-indicator").textContent = `Page ${clamped} / ${state.verovioPageCount}`;
+  el("engraving-container").innerHTML = state.verovio.renderToSVG(clamped);
+  el("page-indicator").textContent = `${clamped} / ${state.verovioPageCount}`;
   el("prev-page").disabled = clamped <= 1;
   el("next-page").disabled = clamped >= state.verovioPageCount;
 }
 
-/* ---------- Conversion ---------- */
-async function loadSample(filename) {
-  try {
-    showError("");
-    const resp = await fetch(`./examples/${filename}`);
-    if (!resp.ok) {
-      throw new Error(`Sample fetch failed (HTTP ${resp.status}).`);
-    }
-    const bytes = new Uint8Array(await resp.arrayBuffer());
-    state.currentInput = { filename, bytes };
-    el("convert-btn").disabled = !state.pyReady;
-    if (state.pyReady) {
-      await runConversion();
-    }
-  } catch (err) {
-    showError(String(err.message || err));
-  }
-}
-
-const DEFAULT_OMR_ENDPOINT = "https://gabrielrw-sheet2midi-omr.hf.space";
-const MAX_OMR_BYTES = 10 * 1024 * 1024;
-const OMR_EXTENSIONS = [".pdf", ".png", ".jpg", ".jpeg", ".webp"];
-
-function getOmrEndpoint() {
-  const input = el("omr-endpoint-input");
-  const raw = (input ? input.value : DEFAULT_OMR_ENDPOINT).trim().replace(/\/+$/, "");
-  return raw || DEFAULT_OMR_ENDPOINT;
-}
-
-function setOmrStatus(text, isError = false, isOk = false) {
-  const s = el("omr-status");
-  if (s) {
-    s.textContent = text;
-    s.style.color = isError ? "var(--err-ink)" : isOk ? "var(--ok-ink)" : "var(--muted)";
-  }
-  const pill = el("omr-pill");
-  if (pill) {
-    if (isOk) {
-      pill.textContent = "Online";
-      pill.className = "badge";
-    } else if (isError) {
-      pill.textContent = "Offline";
-      pill.className = "badge badge-neutral";
-    }
-  }
-}
-
-async function testOmrEndpoint() {
-  const endpoint = getOmrEndpoint();
-  try {
-    localStorage.setItem("s2m_omr_endpoint", endpoint);
-  } catch {
-    // Ignore storage errors in private browsing
-  }
-  setOmrStatus("Checking OMR engine health...");
-  const btn = el("omr-test-btn");
-  if (btn) btn.disabled = true;
-  try {
-    const resp = await fetch(`${endpoint}/health`);
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
-    const info = await resp.json();
-    const backends = Array.isArray(info.backends) && info.backends.length ? info.backends.join(", ") : "none";
-    setOmrStatus(`OMR engine ready (${backends}, max ${info.limits?.max_pages ?? 5} pages).`, false, true);
-  } catch (err) {
-    setOmrStatus(
-      `OMR endpoint unreachable (${err.message || err}). Ensure GabrielRw/sheet2midi-omr Space is running or use local CLI.`,
-      true,
-      false
-    );
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
+/* ---------- OMR Progress ---------- */
 function setOmrProgress(visible, label = "", percent = 0) {
   const box = el("omr-progress-box");
   if (!box) return;
@@ -330,25 +278,24 @@ function sleepWithAbort(ms, signal) {
 
 function formatJobProgress(job) {
   if (job.status === "queued") {
-    const pos = job.queue_position || 1;
-    return { label: `Queued (position ${pos})...`, pct: 4 };
+    return { label: `Queued (${job.queue_position || 1})...`, pct: 4 };
   }
   if (job.stage === "rendering") {
-    return { label: "Rendering PDF pages...", pct: 10 };
+    return { label: "Reading PDF...", pct: 12 };
   }
   if (job.stage === "validating") {
-    return { label: "Validating recognized score...", pct: 95 };
+    return { label: "Checking score...", pct: 95 };
   }
   if (job.stage === "recognizing") {
     const cur = Math.max(1, job.page_current || 1);
     const total = Math.max(cur, job.page_total || 1);
-    const pct = Math.min(90, Math.round(((cur - 0.5) / total) * 85) + 8);
-    return { label: `Recognizing page ${cur} of ${total}...`, pct };
+    const pct = Math.min(90, Math.round(((cur - 0.5) / total) * 84) + 8);
+    return { label: `Scanning page ${cur} of ${total}...`, pct };
   }
   if (job.status === "done") {
     return { label: "Done", pct: 100 };
   }
-  return { label: "Processing sheet music...", pct: 20 };
+  return { label: "Scanning...", pct: 20 };
 }
 
 async function pollOmrJob(endpoint, jobId, pollIntervalMs, signal) {
@@ -369,24 +316,19 @@ async function pollOmrJob(endpoint, jobId, pollIntervalMs, signal) {
     const job = await resp.json();
     const prog = formatJobProgress(job);
     setOmrProgress(true, prog.label, prog.pct);
-    setOmrStatus(prog.label);
-    if (job.status === "done") {
-      return job.result;
-    }
-    if (job.status === "error") {
-      throw new Error(job.error || "OMR processing failed.");
-    }
+    if (job.status === "done") return job.result;
+    if (job.status === "error") throw new Error(job.error || "Scan failed.");
   }
   throw new DOMException("Cancelled", "AbortError");
 }
 
 async function runRemoteOmr(file) {
   if (file.size > MAX_OMR_BYTES) {
-    showError("File exceeds the 10 MB free tier limit. Please compress or split the PDF to 5 pages or fewer.");
+    showError("File is larger than 10 MB. Please split or compress the PDF (up to 5 pages).");
     return;
   }
   if (!state.pyReady) {
-    showError("Python WebAssembly engine is still loading. Wait a moment and drop the file again.");
+    showError("Converter is still loading. Try again in a moment.");
     return;
   }
 
@@ -395,21 +337,18 @@ async function runRemoteOmr(file) {
   state.omrAbort = abortController;
 
   const endpoint = getOmrEndpoint();
-  const solo = Boolean(el("omr-solo-toggle")?.checked);
-  const preprocess = Boolean(el("omr-preprocess-toggle")?.checked);
-  const convertBtn = el("convert-btn");
-  convertBtn.disabled = true;
-  convertBtn.textContent = "Recognizing sheet...";
-  setStatus("Recognizing PDF/photo...", "loading");
-  setOmrProgress(true, "Uploading sheet music...", 3);
-  setOmrStatus("Uploading sheet music to free OMR Space...");
+  const selectedProfile = el("profile-select").value || "auto";
+  const inferSolo = selectedProfile !== "auto" && !PIANO_PROFILES.has(selectedProfile);
+
+  setStatus("Scanning...", "loading");
+  setOmrProgress(true, "Uploading...", 3);
   showError("");
 
   try {
     const form = new FormData();
     form.append("file", file);
-    form.append("solo", String(solo));
-    form.append("preprocess", String(preprocess));
+    form.append("solo", String(inferSolo));
+    form.append("preprocess", "true");
     form.append("max_pages", "5");
 
     let data = null;
@@ -420,13 +359,11 @@ async function runRemoteOmr(file) {
     });
 
     if (jobResp.status === 404 || jobResp.status === 405) {
-      // Backwards compatibility with older synchronous /api/omr deployments
-      setOmrProgress(true, "Recognizing sheet music (sync fallback)...", 35);
-      setOmrStatus("Recognizing sheet music (synchronous endpoint)...");
+      setOmrProgress(true, "Scanning...", 35);
       const syncForm = new FormData();
       syncForm.append("file", file);
-      syncForm.append("solo", String(solo));
-      syncForm.append("preprocess", String(preprocess));
+      syncForm.append("solo", String(inferSolo));
+      syncForm.append("preprocess", "true");
       syncForm.append("max_pages", "5");
       const syncResp = await fetch(`${endpoint}/api/omr`, {
         method: "POST",
@@ -439,7 +376,7 @@ async function runRemoteOmr(file) {
           const errJson = await syncResp.json();
           if (errJson && errJson.detail) detail = String(errJson.detail);
         } catch {
-          // Ignore non JSON error body
+          // Ignore non JSON body
         }
         throw new Error(detail);
       }
@@ -450,111 +387,48 @@ async function runRemoteOmr(file) {
         const errJson = await jobResp.json();
         if (errJson && errJson.detail) detail = String(errJson.detail);
       } catch {
-        // Ignore non JSON error body
+        // Ignore non JSON body
       }
       throw new Error(detail);
     } else {
       const ticket = await jobResp.json();
-      const pos = ticket.queue_position || 1;
-      setOmrProgress(true, `Queued (position ${pos})...`, 5);
-      setOmrStatus(`Job queued (position ${pos})...`);
+      setOmrProgress(true, `Queued (${ticket.queue_position || 1})...`, 5);
       data = await pollOmrJob(endpoint, ticket.job_id, ticket.poll_interval_ms, abortController.signal);
     }
 
     const scoreBytes = new TextEncoder().encode(JSON.stringify(data.score));
     state.currentInput = { filename: `${baseStem(file.name)}.json`, bytes: scoreBytes };
     setOmrProgress(true, "Done", 100);
-    setOmrStatus(
-      `Recognized ${file.name} in ${data.elapsed_s}s (${data.flagged_measures?.length || 0} flagged bars).`,
-      false,
-      true
-    );
     await runConversion();
-    setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
-    setTimeout(() => setOmrProgress(false), 1200);
+    setStatus("Ready", "ok");
+    setTimeout(() => setOmrProgress(false), 900);
   } catch (err) {
     if (err && err.name === "AbortError") {
-      setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
-      setOmrStatus("OMR cancelled.");
+      setStatus("Ready", "ok");
       return;
     }
     console.error(err);
     setOmrProgress(false);
-    setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
-    setOmrStatus(`OMR failed: ${err.message || err}`, true, false);
-    showError(
-      `PDF/photo OMR could not complete (${err.message || err}). ` +
-      'Make sure the OMR Space is online, or run locally: pip install "sheet2midi[omr,pdf]" && sheet2midi convert score.pdf -o out.mid'
-    );
+    setStatus("Ready", "ok");
+    showError(`Could not scan file (${err.message || err}). Check your connection or switch scan mode in More options.`);
   } finally {
     if (state.omrAbort === abortController) {
       state.omrAbort = null;
     }
-    convertBtn.disabled = !state.currentInput;
-    convertBtn.textContent = "Convert to MIDI";
-  }
-}
-
-function getOmrMode() {
-  const sel = el("omr-mode-select");
-  return sel && sel.value === "local" ? "local" : "remote";
-}
-
-function getLocalModelBaseUrl() {
-  const input = el("omr-local-url-input");
-  const fallback = window.Sheet2MidiLocalOmr?.DEFAULT_MODEL_BASE_URL || "https://huggingface.co/GabrielRw/sheet2midi-smt-onnx/resolve/main";
-  const raw = (input ? input.value : fallback).trim().replace(/\/+$/, "");
-  return raw || fallback;
-}
-
-async function refreshLocalCacheStatus() {
-  const statusEl = el("omr-local-cache-status");
-  if (!statusEl || !window.Sheet2MidiLocalOmr) return;
-  const info = await window.Sheet2MidiLocalOmr.getCacheStatus(getLocalModelBaseUrl());
-  if (!info.supported) {
-    statusEl.textContent = "Browser cache API unavailable in this context.";
-  } else if (info.cachedCount === 3) {
-    const mb = (info.totalBytes / (1024 * 1024)).toFixed(1);
-    statusEl.textContent = `Cached locally (${mb} MB, ready for offline OMR).`;
-  } else if (info.cachedCount > 0) {
-    statusEl.textContent = `Partially cached (${info.cachedCount} of 3 files).`;
-  } else {
-    statusEl.textContent = "Not cached yet (downloaded once on first local scan).";
-  }
-}
-
-function syncOmrModeUI() {
-  const mode = getOmrMode();
-  const remotePanel = el("omr-remote-panel");
-  const localPanel = el("omr-local-panel");
-  const pill = el("omr-pill");
-  if (remotePanel) remotePanel.hidden = mode !== "remote";
-  if (localPanel) localPanel.hidden = mode !== "local";
-  if (pill) {
-    if (mode === "local") {
-      pill.textContent = "Local WASM";
-      pill.className = "badge";
-    } else {
-      pill.textContent = "Free HF Space";
-      pill.className = "badge badge-neutral";
-    }
-  }
-  if (mode === "local") {
-    refreshLocalCacheStatus();
   }
 }
 
 async function runLocalOmr(file) {
   if (!window.Sheet2MidiLocalOmr) {
-    showError("Local browser OMR module failed to load.");
+    showError("In browser scan module failed to load.");
     return;
   }
   if (!state.pyReady) {
-    showError("Python WebAssembly engine is still loading. Wait a moment and drop the file again.");
+    showError("Converter is still loading. Try again in a moment.");
     return;
   }
   if (file.size > MAX_OMR_BYTES) {
-    showError("File exceeds the 10 MB limit. Please compress or split the PDF to 5 pages or fewer.");
+    showError("File is larger than 10 MB. Please split or compress the PDF (up to 5 pages).");
     return;
   }
 
@@ -562,31 +436,23 @@ async function runLocalOmr(file) {
   const abortController = new AbortController();
   state.omrAbort = abortController;
 
-  const convertBtn = el("convert-btn");
-  convertBtn.disabled = true;
-  convertBtn.textContent = "Recognizing locally...";
-  setStatus("Recognizing locally (WASM)...", "loading");
-  setOmrProgress(true, "Preparing local ONNX engine...", 3);
+  setStatus("Scanning...", "loading");
+  setOmrProgress(true, "Preparing scanner...", 3);
   showError("");
 
   try {
-    const modelBaseUrl = getLocalModelBaseUrl();
     const out = await window.Sheet2MidiLocalOmr.recognizeFile(file, {
-      modelBaseUrl,
+      modelBaseUrl: getLocalModelBaseUrl(),
       signal: abortController.signal,
-      onProgress: (label, pct) => {
-        setOmrProgress(true, label, pct);
-      }
+      onProgress: (label, pct) => setOmrProgress(true, label, pct)
     });
-
     if (!out.systemTexts || out.systemTexts.length === 0) {
-      throw new Error("No musical staves were recognized on this file.");
+      throw new Error("No musical staves found on this file.");
     }
 
-    setOmrProgress(true, "Converting recognized score to MIDI...", 96);
+    setOmrProgress(true, "Building MIDI...", 96);
     const profile = el("profile-select").value || "auto";
-    const humanize = parseFloat(el("humanize-range").value || "0");
-    const pianoPedal = Boolean(el("piano-pedal-toggle").checked);
+    const { pianoPedal, humanize } = getPianoExpressionSettings();
     const rawBpm = el("bpm-input").value.trim();
     const bpm = rawBpm ? parseFloat(rawBpm) : null;
 
@@ -610,34 +476,47 @@ json.dumps(res)
 `);
 
     const result = JSON.parse(outJson);
-    const scoreBytes = new TextEncoder().encode(result.score_json || "{}");
-    state.currentInput = { filename: `${baseStem(file.name)}.json`, bytes: scoreBytes };
+    state.currentInput = {
+      filename: `${baseStem(file.name)}.json`,
+      bytes: new TextEncoder().encode(result.score_json || "{}")
+    };
     state.result = result;
     updateUI(result);
     renderVerovio(result.mei_xml);
 
     setOmrProgress(true, "Done", 100);
-    setStatus(`Ready · sheet2midi v${result.version || "0.6.0"}`, "ok");
-    const cacheStatus = el("omr-local-cache-status");
-    if (cacheStatus) {
-      cacheStatus.textContent = `Recognized ${out.systemCount} staff strip${out.systemCount === 1 ? "" : "s"} across ${out.pageCount} page${out.pageCount === 1 ? "" : "s"} in ${out.elapsedSec}s (${out.backend}).`;
-    }
-    setTimeout(() => setOmrProgress(false), 1200);
+    setStatus("Ready", "ok");
+    setTimeout(() => setOmrProgress(false), 900);
   } catch (err) {
     if (err && err.name === "AbortError") {
-      setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
+      setStatus("Ready", "ok");
       return;
     }
     console.error(err);
     setOmrProgress(false);
-    setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
-    showError(`Local browser OMR failed (${err.message || err}). Ensure the ONNX model URL is reachable or switch to Free HF Space mode.`);
+    setStatus("Ready", "ok");
+    showError(`Local scan failed (${err.message || err}). Try Cloud scan mode in More options.`);
   } finally {
     if (state.omrAbort === abortController) {
       state.omrAbort = null;
     }
-    convertBtn.disabled = !state.currentInput;
-    convertBtn.textContent = "Convert to MIDI";
+  }
+}
+
+/* ---------- Conversion ---------- */
+async function loadSample(filename) {
+  try {
+    showError("");
+    const resp = await fetch(`./examples/${filename}`);
+    if (!resp.ok) {
+      throw new Error(`Sample failed to load (HTTP ${resp.status}).`);
+    }
+    state.currentInput = { filename, bytes: new Uint8Array(await resp.arrayBuffer()) };
+    if (state.pyReady) {
+      await runConversion();
+    }
+  } catch (err) {
+    showError(String(err.message || err));
   }
 }
 
@@ -653,9 +532,7 @@ async function handleFile(file) {
     }
     return;
   }
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  state.currentInput = { filename: file.name, bytes };
-  el("convert-btn").disabled = !state.pyReady;
+  state.currentInput = { filename: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
   if (state.pyReady) {
     await runConversion();
   }
@@ -665,13 +542,10 @@ async function runConversion() {
   if (!state.pyReady || !state.currentInput) return;
   stopPlayback();
   showError("");
-  el("convert-btn").disabled = true;
-  el("convert-btn").textContent = "Converting...";
 
   try {
     const profile = el("profile-select").value || "auto";
-    const humanize = parseFloat(el("humanize-range").value || "0");
-    const pianoPedal = Boolean(el("piano-pedal-toggle").checked);
+    const { pianoPedal, humanize } = getPianoExpressionSettings();
     const rawBpm = el("bpm-input").value.trim();
     const bpm = rawBpm ? parseFloat(rawBpm) : null;
 
@@ -701,67 +575,41 @@ json.dumps(res)
   } catch (err) {
     console.error(err);
     showError(String(err.message || err));
-  } finally {
-    el("convert-btn").disabled = false;
-    el("convert-btn").textContent = "Convert to MIDI";
   }
 }
 
 function updateUI(res) {
   el("score-title").textContent = res.title || res.filename;
-  el("score-subtitle").textContent = `${res.filename} · ${res.parts_count} part${res.parts_count === 1 ? "" : "s"}`;
+  const barsLabel = res.measure_count === 1 ? "bar" : "bars";
+  el("score-subtitle").textContent = `${res.measure_count} ${barsLabel} · ${formatSeconds(res.duration_seconds)}`;
 
-  el("stat-measures").textContent = String(res.measure_count);
-  el("stat-notes").textContent = String(res.note_count);
-  el("stat-duration").textContent = formatSeconds(res.duration_seconds);
-  el("stat-size").textContent = formatBytes(res.midi_size_bytes);
-
-  // Show piano only humanize and sustain pedal controls exclusively for piano scores or profiles
   const pianoControls = el("piano-controls");
-  const pianoNote = el("piano-only-note");
-  const pedalBadge = el("pedal-badge");
-  if (res.has_piano) {
-    pianoControls.hidden = false;
-    pianoNote.hidden = true;
-    pedalBadge.hidden = false;
-    if (res.pedal_source === "score") {
-      pedalBadge.textContent = `Pedal: Score lag CC64 (${res.pedal_event_count})`;
-      pedalBadge.className = "status-pill status-ok";
-    } else if (res.pedal_source === "auto") {
-      pedalBadge.textContent = `Pedal: Auto lag CC64 (${res.pedal_event_count})`;
-      pedalBadge.className = "status-pill status-ok";
-    } else {
-      pedalBadge.textContent = "Pedal: Off";
-      pedalBadge.className = "status-pill status-idle";
-    }
-  } else {
-    pianoControls.hidden = true;
-    pianoNote.hidden = false;
-    pedalBadge.hidden = true;
-    pedalBadge.textContent = "";
+  if (pianoControls) {
+    pianoControls.hidden = !res.has_piano;
   }
 
   const badge = el("validation-badge");
   const errCount = res.validation.errors.length;
   const warnCount = res.validation.warnings.length;
+  const totalIssues = errCount + warnCount;
+  badge.hidden = false;
   if (errCount > 0) {
-    badge.textContent = `${errCount} error${errCount === 1 ? "" : "s"}`;
-    badge.className = "status-pill status-error";
+    badge.textContent = `${totalIssues} issue${totalIssues === 1 ? "" : "s"}`;
+    badge.className = "status-pill status-error badge-btn";
   } else if (warnCount > 0) {
-    badge.textContent = `Valid (${warnCount} warn)`;
-    badge.className = "status-pill status-loading";
+    badge.textContent = `${warnCount} note${warnCount === 1 ? "" : "s"}`;
+    badge.className = "status-pill status-loading badge-btn";
   } else {
-    badge.textContent = "Valid · 0 issues";
-    badge.className = "status-pill status-ok";
+    badge.textContent = "Valid";
+    badge.className = "status-pill status-ok badge-btn";
   }
 
-  el("diag-summary").textContent = `${errCount} error${errCount === 1 ? "" : "s"}, ${warnCount} warning${warnCount === 1 ? "" : "s"}`;
   const list = el("diag-list");
   list.innerHTML = "";
-  if (errCount === 0 && warnCount === 0) {
+  if (totalIssues === 0) {
     const li = document.createElement("li");
     li.className = "diag-item diag-ok";
-    li.innerHTML = '<span class="diag-code">PASS</span><span>All musical invariants passed (beat sums, ties, slurs, and ranges).</span>';
+    li.innerHTML = '<span class="diag-code">OK</span><span>All bar lengths, ties, and ranges look clean.</span>';
     list.appendChild(li);
   } else {
     for (const issue of res.validation.errors) {
@@ -776,6 +624,10 @@ function updateUI(res) {
       li.innerHTML = `<span class="diag-code">${issue.code}</span><span>${issue.location}: ${issue.message}</span>`;
       list.appendChild(li);
     }
+  }
+  const drawer = el("diag-drawer");
+  if (drawer) {
+    drawer.hidden = errCount === 0;
   }
 
   el("dl-midi").disabled = false;
@@ -799,18 +651,15 @@ function midiToFreq(midi) {
 
 function effectiveReleaseEnd(ev, pedalEvents) {
   let end = ev.end_s;
-  // For keyboard voices (GM 0 to 7), extend note release while CC64 sustain pedal is held
   if (ev.program >= 0 && ev.program <= 7 && pedalEvents.length > 0) {
     let held = false;
     for (const pe of pedalEvents) {
       if (pe.channel !== ev.channel) continue;
       if (pe.time_s <= ev.end_s) {
         held = pe.value >= 64;
-      } else if (held) {
-        if (pe.value < 64) {
-          end = Math.max(end, pe.time_s);
-          break;
-        }
+      } else if (held && pe.value < 64) {
+        end = Math.max(end, pe.time_s);
+        break;
       }
     }
   }
@@ -819,8 +668,7 @@ function effectiveReleaseEnd(ev, pedalEvents) {
 
 function scheduleNote(ctx, master, ev, startOffset, pedalEvents) {
   const relStart = ev.start_s - startOffset;
-  const rawEnd = effectiveReleaseEnd(ev, pedalEvents);
-  const relEnd = rawEnd - startOffset;
+  const relEnd = effectiveReleaseEnd(ev, pedalEvents) - startOffset;
   if (relEnd <= 0) return;
 
   const now = ctx.currentTime + 0.04;
@@ -861,7 +709,6 @@ function scheduleNote(ctx, master, ev, startOffset, pedalEvents) {
     osc.stop(tOn + dur + rel + 0.02);
     state.activeNodes.push(osc);
   } else {
-    // Warm acoustic piano approximation: fundamental + soft 2nd harmonic with natural decay
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
     osc1.type = "triangle";
@@ -997,19 +844,21 @@ function bindEvents() {
     });
   });
 
-  el("humanize-range").addEventListener("input", (ev) => {
-    el("humanize-value").textContent = parseFloat(ev.target.value).toFixed(2);
-  });
-  el("humanize-range").addEventListener("change", () => {
-    if (state.currentInput && state.pyReady) runConversion();
-  });
-  el("piano-pedal-toggle").addEventListener("change", () => {
+  el("profile-select").addEventListener("change", () => {
     if (state.currentInput && state.pyReady) runConversion();
   });
 
-  el("convert-btn").addEventListener("click", runConversion);
-  el("profile-select").addEventListener("change", () => {
+  el("piano-expressive-toggle").addEventListener("change", () => {
     if (state.currentInput && state.pyReady) runConversion();
+  });
+
+  el("bpm-input").addEventListener("change", () => {
+    if (state.currentInput && state.pyReady) runConversion();
+  });
+
+  el("validation-badge").addEventListener("click", () => {
+    const drawer = el("diag-drawer");
+    if (drawer) drawer.hidden = !drawer.hidden;
   });
 
   el("dl-midi").addEventListener("click", () => {
@@ -1047,30 +896,11 @@ function bindEvents() {
   el("prev-page").addEventListener("click", () => showVerovioPage(state.verovioPage - 1));
   el("next-page").addEventListener("click", () => showVerovioPage(state.verovioPage + 1));
 
-  const omrInput = el("omr-endpoint-input");
-  if (omrInput) {
-    try {
-      const saved = localStorage.getItem("s2m_omr_endpoint");
-      if (saved) omrInput.value = saved;
-    } catch {
-      // Ignore storage access errors
-    }
-    omrInput.addEventListener("change", () => {
-      try {
-        localStorage.setItem("s2m_omr_endpoint", getOmrEndpoint());
-      } catch {
-        // Ignore storage access errors
-      }
-    });
-  }
-  const omrTestBtn = el("omr-test-btn");
-  if (omrTestBtn) {
-    omrTestBtn.addEventListener("click", testOmrEndpoint);
-  }
   const omrCancelBtn = el("omr-cancel-btn");
   if (omrCancelBtn) {
     omrCancelBtn.addEventListener("click", cancelActiveOmr);
   }
+
   const omrModeSel = el("omr-mode-select");
   if (omrModeSel) {
     try {
@@ -1085,36 +915,8 @@ function bindEvents() {
       } catch {
         // Ignore storage access errors
       }
-      syncOmrModeUI();
     });
   }
-  const localUrlInput = el("omr-local-url-input");
-  if (localUrlInput) {
-    try {
-      const savedUrl = localStorage.getItem("s2m_omr_local_url");
-      if (savedUrl) localUrlInput.value = savedUrl;
-    } catch {
-      // Ignore storage access errors
-    }
-    localUrlInput.addEventListener("change", () => {
-      try {
-        localStorage.setItem("s2m_omr_local_url", getLocalModelBaseUrl());
-      } catch {
-        // Ignore storage access errors
-      }
-      refreshLocalCacheStatus();
-    });
-  }
-  const clearCacheBtn = el("omr-cache-clear-btn");
-  if (clearCacheBtn) {
-    clearCacheBtn.addEventListener("click", async () => {
-      if (window.Sheet2MidiLocalOmr) {
-        await window.Sheet2MidiLocalOmr.clearCache();
-        await refreshLocalCacheStatus();
-      }
-    });
-  }
-  syncOmrModeUI();
 }
 
 window.addEventListener("DOMContentLoaded", () => {
