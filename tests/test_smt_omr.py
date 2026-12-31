@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import importlib.util
+import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
 
+from sheet2midi.ingest.pdf_render import crop_system_strips
 from sheet2midi.ingest.smt_omr import (
     SmtBackend,
+    cluster_staff_mask_bands,
     ekern_to_score_ir,
+    filter_musical_staff_strips,
     parse_kern_duration,
     parse_kern_key_fifths,
     parse_kern_pitch,
@@ -85,6 +89,55 @@ class TestSmtOmr(unittest.TestCase):
     def test_smt_backend_unavailable_for_missing_checkpoint(self) -> None:
         backend = SmtBackend(checkpoint=Path("/nonexistent/smt/model.safetensors"))
         self.assertFalse(backend.is_available())
+
+    def test_noisy_page_staff_core_cropping_splits_three_staves(self) -> None:
+        if not (importlib.util.find_spec("numpy") and importlib.util.find_spec("PIL")):
+            self.skipTest("numpy and Pillow not installed")
+        import numpy as np
+        from PIL import Image
+
+        rng = np.random.default_rng(42)
+        h, w = 1000, 1200
+        canvas = np.full((h, w), 255, dtype=np.uint8)
+        # Add dense vertical stems/slur bridges and scan border lines that fool raw gap splitters
+        for x in range(100, w - 100, 28):
+            canvas[60:940, x : x + 2] = 120
+        canvas[:8, :] = 0
+        canvas[-8:, :] = 0
+        # Add random speckle dust across entire page
+        noise_mask = rng.random((h, w)) < 0.015
+        canvas[noise_mask] = 60
+
+        # Draw 3 distinct 5 line staves
+        for top_y in (180, 460, 740):
+            for line_idx in range(5):
+                y = top_y + line_idx * 14
+                canvas[y : y + 2, 80 : w - 80] = 0
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            page_path = tmp / "noisy_page.png"
+            Image.fromarray(canvas, mode="L").save(page_path)
+            strips = crop_system_strips(page_path, tmp / "strips")
+            self.assertEqual(len(strips), 3, f"Expected 3 staves, got {len(strips)}")
+            kept = filter_musical_staff_strips(strips)
+            self.assertEqual(len(kept), 3)
+
+    def test_cluster_staff_mask_bands_midpoint_clamp(self) -> None:
+        if not importlib.util.find_spec("numpy"):
+            self.skipTest("numpy not installed")
+        import numpy as np
+
+        mask = np.zeros((900, 800), dtype=np.uint8)
+        for top_y in (150, 400, 650):
+            for line_idx in range(5):
+                y = top_y + line_idx * 10
+                mask[y : y + 2, 50:750] = 1
+        bands = cluster_staff_mask_bands(mask)
+        self.assertEqual(len(bands), 3)
+        # Adjacent bands never overlap
+        self.assertLessEqual(bands[0][1], bands[1][0])
+        self.assertLessEqual(bands[1][1], bands[2][0])
 
 
 if __name__ == "__main__":
