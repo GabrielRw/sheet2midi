@@ -26,3 +26,6 @@ venv/
 *.ckpt
 *.onnx
 checkpoints/*/config.json
+models/
+web/models/
+_site/

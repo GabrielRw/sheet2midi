@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.js" defer></script>
   <script src="https://www.verovio.org/javascript/latest/verovio-toolkit-wasm.js" defer></script>
+  <script src="./omr-local.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -78,38 +79,68 @@
             <span id="omr-pill" class="badge badge-neutral">Free HF Space</span>
           </summary>
           <div class="omr-body">
-            <p class="hint">
-              MusicXML, MXL, and ScoreIR run 100% locally in WebAssembly. PDFs and sheet photos
-              (up to 5 pages, 10 MB) are recognized by the free Hugging Face Docker Space (<code>homr</code>),
-              then rendered and played locally in your browser.
-            </p>
-            <label class="toggle-field omr-toggle" for="omr-solo-toggle">
-              <input id="omr-solo-toggle" type="checkbox" />
-              <span>
-                <strong>Solo instrument mode</strong>
-                <span class="hint">Cleaner single staff filtering for trumpet, flute, violin, or clarinet parts.</span>
-              </span>
-            </label>
-            <label class="toggle-field omr-toggle" for="omr-preprocess-toggle">
-              <input id="omr-preprocess-toggle" type="checkbox" checked />
-              <span>
-                <strong>Enhance scan contrast</strong>
-                <span class="hint">Recommended for faint scans and smartphone photos.</span>
-              </span>
-            </label>
             <div class="field omr-endpoint-field">
-              <label for="omr-endpoint-input">OMR API endpoint</label>
-              <div class="omr-endpoint-row">
-                <input
-                  id="omr-endpoint-input"
-                  type="url"
-                  value="https://gabrielrw-sheet2midi-omr.hf.space"
-                  placeholder="https://gabrielrw-sheet2midi-omr.hf.space"
-                />
-                <button id="omr-test-btn" type="button" class="btn-secondary">Test</button>
-              </div>
-              <span id="omr-status" class="hint">First request after idle wakes the free CPU Space (~20s).</span>
+              <label for="omr-mode-select">OMR execution mode</label>
+              <select id="omr-mode-select">
+                <option value="remote">Free HF Space (homr, multi staff &amp; scans)</option>
+                <option value="local">Browser Local (WASM ONNX, zero uploads Beta)</option>
+              </select>
             </div>
+
+            <div id="omr-remote-panel" class="omr-subpanel">
+              <p class="hint">
+                PDFs and sheet photos (up to 5 pages, 10 MB) are queued asynchronously on the free Hugging Face Docker Space (<code>homr</code>),
+                then rendered and played locally in your browser.
+              </p>
+              <label class="toggle-field omr-toggle" for="omr-solo-toggle">
+                <input id="omr-solo-toggle" type="checkbox" />
+                <span>
+                  <strong>Solo instrument mode</strong>
+                  <span class="hint">Cleaner single staff filtering for trumpet, flute, violin, or clarinet parts.</span>
+                </span>
+              </label>
+              <label class="toggle-field omr-toggle" for="omr-preprocess-toggle">
+                <input id="omr-preprocess-toggle" type="checkbox" checked />
+                <span>
+                  <strong>Enhance scan contrast</strong>
+                  <span class="hint">Recommended for faint scans and smartphone photos.</span>
+                </span>
+              </label>
+              <div class="field omr-endpoint-field">
+                <label for="omr-endpoint-input">OMR API endpoint</label>
+                <div class="omr-endpoint-row">
+                  <input
+                    id="omr-endpoint-input"
+                    type="url"
+                    value="https://gabrielrw-sheet2midi-omr.hf.space"
+                    placeholder="https://gabrielrw-sheet2midi-omr.hf.space"
+                  />
+                  <button id="omr-test-btn" type="button" class="btn-secondary">Test</button>
+                </div>
+                <span id="omr-status" class="hint">First request after idle wakes the free CPU Space (~20s).</span>
+              </div>
+            </div>
+
+            <div id="omr-local-panel" class="omr-subpanel" hidden>
+              <p class="hint">
+                Runs quantized SMT single staff recognition 100% inside your browser via <code>onnxruntime-web</code> and <code>pdf.js</code>.
+                Zero bytes leave your device. Weights are cached locally after the first download.
+              </p>
+              <div class="field omr-endpoint-field">
+                <label for="omr-local-url-input">Local ONNX model base URL</label>
+                <div class="omr-endpoint-row">
+                  <input
+                    id="omr-local-url-input"
+                    type="url"
+                    value="https://huggingface.co/GabrielRw/sheet2midi-smt-onnx/resolve/main"
+                    placeholder="https://huggingface.co/GabrielRw/sheet2midi-smt-onnx/resolve/main"
+                  />
+                  <button id="omr-cache-clear-btn" type="button" class="btn-secondary">Clear cache</button>
+                </div>
+                <span id="omr-local-cache-status" class="hint">Model cache not checked yet.</span>
+              </div>
+            </div>
+
             <p class="hint omr-cli-note">
               Prefer offline OMR? <code>pip install "sheet2midi[omr,pdf]" &amp;&amp; sheet2midi convert score.pdf -o out.mid</code>
             </p>

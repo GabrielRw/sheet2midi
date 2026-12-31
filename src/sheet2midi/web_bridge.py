@@ -10,6 +10,7 @@ from typing import Any
 
 from . import __version__
 from .ingest.musicxml import load_musicxml
+from .ingest.smt_omr import ekern_to_score_ir
 from .midi.smf import write_midi
 from .profiles import PROFILES, resolve_profile
 from .realize.performance import realize_score
@@ -224,3 +225,31 @@ def convert_bytes_for_web(
         "playback_events": playback_events,
         "pedal_events": pedal_events,
     }
+
+
+def convert_ekern_for_web(
+    filename: str,
+    system_texts: list[str],
+    *,
+    profile: str | None = None,
+    humanize: float = 0.0,
+    piano_pedal: bool = True,
+    default_bpm: float | None = None,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Convert browser side SMT **ekern_1.0 strings into ScoreIR JSON, MIDI, MEI 5, and playback events."""
+    safe_name = Path(filename or "omr_scan.ekern").name
+    score = ekern_to_score_ir(system_texts, title=Path(safe_name).stem)
+    score_json = json.dumps(score.to_dict(), ensure_ascii=False)
+    json_name = f"{Path(safe_name).stem}.json"
+    result = convert_bytes_for_web(
+        json_name,
+        score_json.encode("utf-8"),
+        profile=profile,
+        humanize=humanize,
+        piano_pedal=piano_pedal,
+        default_bpm=default_bpm,
+        seed=seed,
+    )
+    result["score_json"] = score_json
+    return result
