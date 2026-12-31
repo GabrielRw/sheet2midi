@@ -1,0 +1,159 @@
+{
+  "gpu": "Tesla T4",
+  "start_model": "PRAIG/smt-grandstaff",
+  "vocab_coverage": {
+    "jazzmus": 0.991,
+    "smb_mono": 0.9683
+  },
+  "dataset_counts": {
+    "jazzmus_train": 1000,
+    "jazzmus_test": 40,
+    "smb_pages": 115,
+    "smb_pieces_total": 115,
+    "smb_train_staves": 692,
+    "smb_test_staves": 40,
+    "combined_train_pool": 2384
+  },
+  "oob_jazzmus": {
+    "label": "oob_jazzmus",
+    "samples": 40,
+    "val_loss": 5.523,
+    "cer_pct": 987.33,
+    "ser_pct": 2364.06,
+    "tab_spine_hallucination_pct": 100.0
+  },
+  "oob_smb_mono": {
+    "label": "oob_smb_mono",
+    "samples": 40,
+    "val_loss": 4.3934,
+    "cer_pct": 358.72,
+    "ser_pct": 751.33,
+    "tab_spine_hallucination_pct": 100.0
+  },
+  "oob_brandt": [
+    {
+      "file": "brandt_sys_01.png",
+      "has_tab": true,
+      "tokens": 1276,
+      "text": "**ekern_1.0\t**ekern_1.0\n*clefF4\t*clefG2\n*k[b-]\t*k[b-]\n*M4/4\t*M4/4\n*met(c)\t*met(c)\n=-\t=-\n*^\t*\n2r\t2r\t4ff\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\n.\t.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\n.\t.\n.\n.\n.\t.\n.\n.\n.\n.\n.\n.\n.\n.\t.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\n.\t.\n.\n.\n.\n."
+    },
+    {
+      "file": "brandt_sys_02.png",
+      "has_tab": true,
+      "tokens": 1276,
+      "text": "**ekern_1.0\t**ekern_1.0\n*clefF4\t*clefG2\n*k[b-]\t*k[b-]\n*M4/4\t*M4/4\n=-\t=-\n*k[b-]\t*k[b-]\n*k[b-]\t*k[b-]\n4ff\t4ff\n.\t4ee\n4G\t8ee\n.\t8ee\n.\t.\n.\t4ee\n.\t.\n8C\t8a\n.\t.\n=\t=\n.\t16b-LL\n.\t16a\n.\t16g\n.\t16aJJ\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\n.\t.\t.\n.\t.\n.\t.\n.\n.\t.\n.\t.\n.\n.\t.\n.\n.\t.\n.\t.\n.\n.\n.\n.\t.\n.\n.\n.\t.\n.\n.\t.\n.\n.\n.\n.\t.\n.\t.\n.\t.\n.\n.\n.\n.\t.\n.\n.\n.\t.\t.\n.\n.\t.\n.\n.\n.\n.\n.\t.\n.\n.\t.\n.\n.\n.\t.\n.\n.\t.\n.\n.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\n.\t.\n.\t.\n.\n.\t.\t.\n.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\t.\n.\n.\t.\n.\n.\n.\n.\t.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\t.\n.\n.\t.\n.\t.\t.\n.\n.\t.\n.\n.\t.\n.\n.\t.\n.\n.\n.\t.\n.\n.\t.\t.\n.\t.\n.\t.\t"
+    },
+    {
+      "file": "brandt_sys_03.png",
+      "has_tab": true,
+      "tokens": 1276,
+      "text": "**ekern_1.0\t**ekern_1.0\n*clefF4\t*clefG2\n*k[b-]\t*k[b-]\n*M4/4\t*M4/4\n=-\t=-\n4G\t4dd[\n.\t.\n4GG\t4e\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n.\t.\n=\t=\n*^\t*\n2r\t2r\t4b-\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\t.\n.\t.\t.\t.\t.\n.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\t.\n.\t.\t.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\t.\t.\n.\n.\t.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\n.\t.\t.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\n.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\n.\t.\t.\n.\t.\t.\n.\t.\n.\n.\t.\t.\n.\t.\t.\n.\n.\t.\n.\t.\t.\n.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\n.\t.\t.\t.\n.\t.\t.\n.\t.\t.\n.\t.\t.\n.\n.\t.\t.\n.\t.\n.\t.\t.\n.\n.\t.\t.\n.\t.\t.\n.\n.\t.\t.\t.\t.\t.\n.\t.\t.\n.\t.\t.\t.\n.\t.\t.\t.\t.\n.\n.\t.\t.\t.\t.\t.\n.\t.\n.\t.\t.\t.\n.\t.\t.\t.\n"
+    }
+  ],
+  "best_epoch": {
+    "epoch": 3,
+    "train_loss": 1.1525,
+    "jazzmus": {
+      "label": "ep3_jazzmus",
+      "samples": 40,
+      "val_loss": 2.2095,
+      "cer_pct": 55.38,
+      "ser_pct": 74.27,
+      "tab_spine_hallucination_pct": 0.0
+    },
+    "smb_mono": {
+      "label": "ep3_smb_mono",
+      "samples": 40,
+      "val_loss": 0.813,
+      "cer_pct": 12.76,
+      "ser_pct": 14.58,
+      "tab_spine_hallucination_pct": 0.0
+    },
+    "elapsed_s": 346.8
+  },
+  "mono_brandt": [
+    {
+      "file": "brandt_sys_01.png",
+      "has_tab": false,
+      "tokens": 75,
+      "text": "**ekern_1.0\n*clefG2\n*k[b-]\n*M4/4\n*met(c)\n=\n4ff\n8ffL\n8a\n8b-\n8ccJ\n=\n2dd[\n8ddL]\n8dd\n8ee\n8ffJ\n=\n8aaL\n8gg\n8ff\n8eeJ\n8dd[\n8ff\n8ee\n=\n2dd\n4cc#\n8r\n8a\n=\n8b-L\n8aJ\n4.g\n8a\n8b-L\n8ggJ\n="
+    },
+    {
+      "file": "brandt_sys_02.png",
+      "has_tab": false,
+      "tokens": 93,
+      "text": "**ekern_1.0\n*clefG2\n*k[b-]\n*M4/4\n=\n4ff\n4ee\n8ee\n4gg\n8a\n=\n16b-LL\n16a\n16g\n16aJJ\n16b-LL\n16b#\n16cc\n16ddJJ\n16eeLL\n16ff\n16gg\n16aaJJ\n8.bb-L\n16ggJk\n=\n4ff\n4ee\n8ee\n8r\n8a\n=\n4aa[\n8aaL\n8dd\n8ee\n8ffJ\n=\n8aaL\n8gg\n8ff\n8ddJ\n8b-L\n8a\n8.g\n16ddJk\n="
+    },
+    {
+      "file": "brandt_sys_03.png",
+      "has_tab": false,
+      "tokens": 103,
+      "text": "**ekern_1.0\n*clefG2\n*k[b-]\n*M4/4\n=\n4dd\n4e\n8.eL\n16eJk\n8.ddL\n16ccJk\n=\n4b-\n4a\n8aL]\n16bL\n16cc#JJ\n16ddLL\n16ee\n16ff\n16ggJJ\n=\n8aaL\n24cc#L\n24dd\n24eeJJ\n12ffL\n24ee\n24ddJJ\n12aL\n24ccL\n24dd\n24eeJJ\n12ffL\n24ee\n24ddJJ\n=\n8aaL\n8gJ[\n16gLL]\n16a\n16b-\n16bJJ\n16ccLL\n16cc#\n16dd\n16dd#JJ\n16eeLL\n16ff\n16ff#\n16ggJJ\n="
+    }
+  ],
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 2.2656,
+      "jazzmus": {
+        "label": "ep1_jazzmus",
+        "samples": 40,
+        "val_loss": 2.418,
+        "cer_pct": 71.79,
+        "ser_pct": 111.45,
+        "tab_spine_hallucination_pct": 0.0
+      },
+      "smb_mono": {
+        "label": "ep1_smb_mono",
+        "samples": 40,
+        "val_loss": 0.9677,
+        "cer_pct": 20.85,
+        "ser_pct": 24.19,
+        "tab_spine_hallucination_pct": 2.5
+      },
+      "elapsed_s": 358.8
+    },
+    {
+      "epoch": 2,
+      "train_loss": 1.3206,
+      "jazzmus": {
+        "label": "ep2_jazzmus",
+        "samples": 40,
+        "val_loss": 2.2653,
+        "cer_pct": 58.97,
+        "ser_pct": 81.27,
+        "tab_spine_hallucination_pct": 0.0
+      },
+      "smb_mono": {
+        "label": "ep2_smb_mono",
+        "samples": 40,
+        "val_loss": 0.8384,
+        "cer_pct": 12.56,
+        "ser_pct": 14.65,
+        "tab_spine_hallucination_pct": 0.0
+      },
+      "elapsed_s": 349.5
+    },
+    {
+      "epoch": 3,
+      "train_loss": 1.1525,
+      "jazzmus": {
+        "label": "ep3_jazzmus",
+        "samples": 40,
+        "val_loss": 2.2095,
+        "cer_pct": 55.38,
+        "ser_pct": 74.27,
+        "tab_spine_hallucination_pct": 0.0
+      },
+      "smb_mono": {
+        "label": "ep3_smb_mono",
+        "samples": 40,
+        "val_loss": 0.813,
+        "cer_pct": 12.76,
+        "ser_pct": 14.58,
+        "tab_spine_hallucination_pct": 0.0
+      },
+      "elapsed_s": 346.8
+    }
+  ]
+}

@@ -188,3 +188,33 @@ Downloaded to `/Volumes/Crucial X9/Development/New Projects/sheet2midi/checkpoin
 * `model.safetensors` (`82M`)
 * `config.json` (`854K`)
 * `training_metrics.json` (`1.4K`)
+
+## Single Staff Experiment: Grandstaff Out of the Box vs Dedicated `smt_monophonic_vintage_v1`
+
+Executed on Google Colab Pro+ `Tesla T4` ([colab_mono_experiment.py](file:///Volumes/Crucial%20X9/Development/New%20Projects/sheet2midi/scripts/colab_mono_experiment.py)). Zero TrumpetRank scores were used in training.
+
+### Clean Single Staff Datasets and Key Discovery
+* **`PRAIG/JAZZMUS_staffLevel`**: `1,000` train strips, `40` held out test strips, **`99.10%`** `**ekern_1.0` vocabulary coverage (`25,174 / 25,403`).
+* **`PRAIG/SMB` Monophonic**: `115` classical pages cropped into **`692` train staves** (`80` pieces) and **`280` held out test staves** (`35` pieces, evaluated on `40`), **`96.83%`** vocabulary coverage (`55,284 / 57,095`).
+* **Critical data format note:** `PRAIG/SMB` stores `bbox` coordinates in Label Studio percentages (`0` to `100`), not `0` to `1` or pixels. Fixing `crop_bbox_safe` yielded crisp single staff strips (for example `1496 x 191`).
+
+### Side by Side Comparison
+
+| Metric | Out of the Box `PRAIG/smt-grandstaff` | Dedicated `smt_monophonic_vintage_v1` (Epoch 3) |
+| --- | ---: | ---: |
+| `JAZZMUS_staffLevel[test]` CER / SER | 987.33% / 2364.06% | **55.38% / 74.27%** |
+| `JAZZMUS_staffLevel[test]` phantom 2nd spine | **100.0%** | **0.0%** |
+| Classical `PRAIG/SMB` Mono CER / SER | 358.72% / 751.33% | **12.76% / 14.58%** |
+| Classical `PRAIG/SMB` Mono phantom 2nd spine | **100.0%** | **0.0%** |
+| Brandt Op. 12 strips (unseen 1910 Zimmermann) | `3/3` looped to `1,276` tokens with bass clef | **`0/3` phantom spines (`75`, `93`, `103` tokens)** |
+
+### Qualitative Check on Unseen 1910 Zimmermann Brandt Op. 12 Strips
+* **`brandt_sys_01.png` (Opening bars 1 to 5):** Predicted single staff `**ekern_1.0`, `*clefG2`, `*k[b-]`, `*M4/4`, `*met(c)`, with exact notes across bars 1 through 5 (`4ff 8ffL 8a 8b- 8ccJ | 2dd[ 8ddL] 8dd 8ee 8ffJ | ... | 2dd 4cc# 8r 8a | 8b-L 8aJ 4.g 8a 8b-L 8ggJ`).
+* **`brandt_sys_03.png` (Chromatic triplet and sextuplet passage):** Cleanly predicted tuplets and chromatic runs (`8aaL 24cc#L 24dd 24eeJJ 12ffL 24ee 24ddJJ ... 16g 16a 16b- 16b | 16cc 16cc# 16dd 16dd# | 16ee 16ff 16ff# 16gg`).
+
+### Saved Local Checkpoint
+Downloaded to `/Volumes/Crucial X9/Development/New Projects/sheet2midi/checkpoints/smt_monophonic_vintage_v1/`:
+* `model.safetensors` (`85,544,056` bytes, gitignored)
+* `config.json` (`854K`, gitignored)
+* `mono_experiment_metrics.json` (`9.3K`, tracked)
+* Colab VM stopped cleanly (`Active assignments: 0`, `974.06` compute units remaining).
