@@ -580,6 +580,22 @@ a:hover {
   margin-bottom: 2px;
 }
 
+.omr-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.omr-endpoint-field select {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.8rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+
 .omr-endpoint-row {
   display: flex;
   gap: 6px;

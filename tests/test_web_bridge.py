@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 from sheet2midi.midi.smf import parse_midi, verify_midi
-from sheet2midi.web_bridge import convert_bytes_for_web, list_web_profiles
+from sheet2midi.web_bridge import convert_bytes_for_web, convert_ekern_for_web, list_web_profiles
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -114,6 +114,21 @@ class TestWebBridge(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             convert_bytes_for_web("concerto.pdf", b"%PDF-1.4 dummy")
         self.assertIn("sheet2midi[omr,pdf]", str(ctx.exception))
+
+    def test_convert_ekern_for_web_roundtrip(self) -> None:
+        sys_txt = (
+            "**ekern_1.0\n*clefG2\n*k[b-]\n*M4/4\n=\n"
+            "2ff\n8ffL\n8a\n8b-\n8ccJ\n"
+            "=\n2dd\n4cc#\n8r\n8a\n="
+        )
+        res = convert_ekern_for_web("scan.png", [sys_txt], profile="trumpet_bb")
+        self.assertTrue(res["validation"]["ok"])
+        self.assertEqual(res["measure_count"], 2)
+        self.assertGreater(res["note_count"], 5)
+        self.assertIn("score_json", res)
+        self.assertIn("<mei", res["mei_xml"])
+        midi_bytes = base64.b64decode(res["midi_b64"])
+        self.assertEqual(verify_midi(parse_midi(midi_bytes)), [])
 
 
 if __name__ == "__main__":

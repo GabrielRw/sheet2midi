@@ -106,7 +106,7 @@ if str(pkg_dir) not in sys.path:
     sys.path.insert(0, str(pkg_dir))
 
 import sheet2midi
-from sheet2midi.web_bridge import convert_bytes_for_web, list_web_profiles
+from sheet2midi.web_bridge import convert_bytes_for_web, convert_ekern_for_web, list_web_profiles
 _s2m_version = sheet2midi.__version__
 `);
 
@@ -495,12 +495,162 @@ async function runRemoteOmr(file) {
   }
 }
 
+function getOmrMode() {
+  const sel = el("omr-mode-select");
+  return sel && sel.value === "local" ? "local" : "remote";
+}
+
+function getLocalModelBaseUrl() {
+  const input = el("omr-local-url-input");
+  const fallback = window.Sheet2MidiLocalOmr?.DEFAULT_MODEL_BASE_URL || "https://huggingface.co/GabrielRw/sheet2midi-smt-onnx/resolve/main";
+  const raw = (input ? input.value : fallback).trim().replace(/\/+$/, "");
+  return raw || fallback;
+}
+
+async function refreshLocalCacheStatus() {
+  const statusEl = el("omr-local-cache-status");
+  if (!statusEl || !window.Sheet2MidiLocalOmr) return;
+  const info = await window.Sheet2MidiLocalOmr.getCacheStatus(getLocalModelBaseUrl());
+  if (!info.supported) {
+    statusEl.textContent = "Browser cache API unavailable in this context.";
+  } else if (info.cachedCount === 3) {
+    const mb = (info.totalBytes / (1024 * 1024)).toFixed(1);
+    statusEl.textContent = `Cached locally (${mb} MB, ready for offline OMR).`;
+  } else if (info.cachedCount > 0) {
+    statusEl.textContent = `Partially cached (${info.cachedCount} of 3 files).`;
+  } else {
+    statusEl.textContent = "Not cached yet (downloaded once on first local scan).";
+  }
+}
+
+function syncOmrModeUI() {
+  const mode = getOmrMode();
+  const remotePanel = el("omr-remote-panel");
+  const localPanel = el("omr-local-panel");
+  const pill = el("omr-pill");
+  if (remotePanel) remotePanel.hidden = mode !== "remote";
+  if (localPanel) localPanel.hidden = mode !== "local";
+  if (pill) {
+    if (mode === "local") {
+      pill.textContent = "Local WASM";
+      pill.className = "badge";
+    } else {
+      pill.textContent = "Free HF Space";
+      pill.className = "badge badge-neutral";
+    }
+  }
+  if (mode === "local") {
+    refreshLocalCacheStatus();
+  }
+}
+
+async function runLocalOmr(file) {
+  if (!window.Sheet2MidiLocalOmr) {
+    showError("Local browser OMR module failed to load.");
+    return;
+  }
+  if (!state.pyReady) {
+    showError("Python WebAssembly engine is still loading. Wait a moment and drop the file again.");
+    return;
+  }
+  if (file.size > MAX_OMR_BYTES) {
+    showError("File exceeds the 10 MB limit. Please compress or split the PDF to 5 pages or fewer.");
+    return;
+  }
+
+  cancelActiveOmr();
+  const abortController = new AbortController();
+  state.omrAbort = abortController;
+
+  const convertBtn = el("convert-btn");
+  convertBtn.disabled = true;
+  convertBtn.textContent = "Recognizing locally...";
+  setStatus("Recognizing locally (WASM)...", "loading");
+  setOmrProgress(true, "Preparing local ONNX engine...", 3);
+  showError("");
+
+  try {
+    const modelBaseUrl = getLocalModelBaseUrl();
+    const out = await window.Sheet2MidiLocalOmr.recognizeFile(file, {
+      modelBaseUrl,
+      signal: abortController.signal,
+      onProgress: (label, pct) => {
+        setOmrProgress(true, label, pct);
+      }
+    });
+
+    if (!out.systemTexts || out.systemTexts.length === 0) {
+      throw new Error("No musical staves were recognized on this file.");
+    }
+
+    setOmrProgress(true, "Converting recognized score to MIDI...", 96);
+    const profile = el("profile-select").value || "auto";
+    const humanize = parseFloat(el("humanize-range").value || "0");
+    const pianoPedal = Boolean(el("piano-pedal-toggle").checked);
+    const rawBpm = el("bpm-input").value.trim();
+    const bpm = rawBpm ? parseFloat(rawBpm) : null;
+
+    state.pyodide.globals.set("_in_ekern_filename", file.name);
+    state.pyodide.globals.set("_in_ekern_texts_json", JSON.stringify(out.systemTexts));
+    state.pyodide.globals.set("_in_profile", profile);
+    state.pyodide.globals.set("_in_humanize", humanize);
+    state.pyodide.globals.set("_in_piano_pedal", pianoPedal);
+    state.pyodide.globals.set("_in_bpm", bpm);
+
+    const outJson = await state.pyodide.runPythonAsync(`
+res = convert_ekern_for_web(
+    _in_ekern_filename,
+    json.loads(_in_ekern_texts_json),
+    profile=_in_profile,
+    humanize=_in_humanize,
+    piano_pedal=bool(_in_piano_pedal),
+    default_bpm=_in_bpm,
+)
+json.dumps(res)
+`);
+
+    const result = JSON.parse(outJson);
+    const scoreBytes = new TextEncoder().encode(result.score_json || "{}");
+    state.currentInput = { filename: `${baseStem(file.name)}.json`, bytes: scoreBytes };
+    state.result = result;
+    updateUI(result);
+    renderVerovio(result.mei_xml);
+
+    setOmrProgress(true, "Done", 100);
+    setStatus(`Ready · sheet2midi v${result.version || "0.6.0"}`, "ok");
+    const cacheStatus = el("omr-local-cache-status");
+    if (cacheStatus) {
+      cacheStatus.textContent = `Recognized ${out.systemCount} staff strip${out.systemCount === 1 ? "" : "s"} across ${out.pageCount} page${out.pageCount === 1 ? "" : "s"} in ${out.elapsedSec}s (${out.backend}).`;
+    }
+    setTimeout(() => setOmrProgress(false), 1200);
+  } catch (err) {
+    if (err && err.name === "AbortError") {
+      setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
+      return;
+    }
+    console.error(err);
+    setOmrProgress(false);
+    setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
+    showError(`Local browser OMR failed (${err.message || err}). Ensure the ONNX model URL is reachable or switch to Free HF Space mode.`);
+  } finally {
+    if (state.omrAbort === abortController) {
+      state.omrAbort = null;
+    }
+    convertBtn.disabled = !state.currentInput;
+    convertBtn.textContent = "Convert to MIDI";
+  }
+}
+
 async function handleFile(file) {
   if (!file) return;
   showError("");
   const lower = file.name.toLowerCase();
   if (OMR_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    await runRemoteOmr(file);
+    if (getOmrMode() === "local") {
+      await runLocalOmr(file);
+    } else {
+      await runRemoteOmr(file);
+    }
     return;
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -921,6 +1071,50 @@ function bindEvents() {
   if (omrCancelBtn) {
     omrCancelBtn.addEventListener("click", cancelActiveOmr);
   }
+  const omrModeSel = el("omr-mode-select");
+  if (omrModeSel) {
+    try {
+      const savedMode = localStorage.getItem("s2m_omr_mode");
+      if (savedMode === "local" || savedMode === "remote") omrModeSel.value = savedMode;
+    } catch {
+      // Ignore storage access errors
+    }
+    omrModeSel.addEventListener("change", () => {
+      try {
+        localStorage.setItem("s2m_omr_mode", getOmrMode());
+      } catch {
+        // Ignore storage access errors
+      }
+      syncOmrModeUI();
+    });
+  }
+  const localUrlInput = el("omr-local-url-input");
+  if (localUrlInput) {
+    try {
+      const savedUrl = localStorage.getItem("s2m_omr_local_url");
+      if (savedUrl) localUrlInput.value = savedUrl;
+    } catch {
+      // Ignore storage access errors
+    }
+    localUrlInput.addEventListener("change", () => {
+      try {
+        localStorage.setItem("s2m_omr_local_url", getLocalModelBaseUrl());
+      } catch {
+        // Ignore storage access errors
+      }
+      refreshLocalCacheStatus();
+    });
+  }
+  const clearCacheBtn = el("omr-cache-clear-btn");
+  if (clearCacheBtn) {
+    clearCacheBtn.addEventListener("click", async () => {
+      if (window.Sheet2MidiLocalOmr) {
+        await window.Sheet2MidiLocalOmr.clearCache();
+        await refreshLocalCacheStatus();
+      }
+    });
+  }
+  syncOmrModeUI();
 }
 
 window.addEventListener("DOMContentLoaded", () => {
