@@ -150,6 +150,7 @@ def run_omr(
     solo_mode: bool = False,
     preprocess: bool = False,
     smt_checkpoint: Union[str, Path, None] = None,
+    max_pages: int | None = None,
 ) -> ScoreIR:
     """Run OMR on a PDF or image and parse the resulting MusicXML into ScoreIR."""
     src = Path(input_path)
@@ -157,7 +158,8 @@ def run_omr(
     work.mkdir(parents=True, exist_ok=True)
 
     if src.suffix.lower() == ".pdf":
-        images = render_pdf_pages(src, work / "pages", dpi=dpi)
+        page_list = list(range(1, max_pages + 1)) if (max_pages is not None and max_pages > 0) else None
+        images = render_pdf_pages(src, work / "pages", dpi=dpi, pages=page_list)
     else:
         images = [src]
 
