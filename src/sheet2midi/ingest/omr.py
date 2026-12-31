@@ -7,7 +7,7 @@ import subprocess
 import sys
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Union
+from typing import Any, Callable, Union
 
 from ..schema import (
     DynamicMark,
@@ -57,7 +57,13 @@ class HomrBackend(OMRBackend):
     def is_available(self) -> bool:
         return self._exe() is not None
 
-    def recognize_pages(self, image_paths: list[Path], out_dir: Path) -> list[Path]:
+    def recognize_pages(
+        self,
+        image_paths: list[Path],
+        out_dir: Path,
+        *,
+        progress_cb: Callable[[str, int, int], None] | None = None,
+    ) -> list[Path]:
         exe = self._exe()
         if not exe:
             raise RuntimeError(
@@ -67,7 +73,10 @@ class HomrBackend(OMRBackend):
         work_dir = out_dir / "_homr_work"
         work_dir.mkdir(parents=True, exist_ok=True)
         collected: list[Path] = []
+        total_pages = len(image_paths)
         for idx, img in enumerate(image_paths, start=1):
+            if progress_cb is not None:
+                progress_cb("recognizing", idx, total_pages)
             # Copy input into _homr_work so homr sidecar files never pollute source directories
             staged = work_dir / f"page-{idx:04d}_{img.name}"
             shutil.copy2(img, staged)
@@ -151,6 +160,7 @@ def run_omr(
     preprocess: bool = False,
     smt_checkpoint: Union[str, Path, None] = None,
     max_pages: int | None = None,
+    progress_cb: Callable[[str, int, int], None] | None = None,
 ) -> ScoreIR:
     """Run OMR on a PDF or image and parse the resulting MusicXML into ScoreIR."""
     src = Path(input_path)
@@ -158,6 +168,8 @@ def run_omr(
     work.mkdir(parents=True, exist_ok=True)
 
     if src.suffix.lower() == ".pdf":
+        if progress_cb is not None:
+            progress_cb("rendering", 0, max_pages if (max_pages is not None and max_pages > 0) else 1)
         page_list = list(range(1, max_pages + 1)) if (max_pages is not None and max_pages > 0) else None
         images = render_pdf_pages(src, work / "pages", dpi=dpi, pages=page_list)
     else:
@@ -169,7 +181,7 @@ def run_omr(
             raise RuntimeError(
                 f"Requested OMR backend 'smt' is not available (checkpoint: {smt.checkpoint})."
             )
-        score = smt.recognize_to_score(images, work / "smt", title=src.stem)
+        score = smt.recognize_to_score(images, work / "smt", title=src.stem, progress_cb=progress_cb)
         score.source["input"] = str(src)
         return score
 
@@ -208,10 +220,13 @@ def run_omr(
             adaptive_slice=adaptive_slice,
             solo_mode=solo_mode,
             preprocess=preprocess,
+            progress_cb=progress_cb,
         )
-    elif hasattr(chosen, "recognize_pages"):
-        xml_paths = chosen.recognize_pages(images, work / "xml")
+    elif isinstance(chosen, HomrBackend):
+        xml_paths = chosen.recognize_pages(images, work / "xml", progress_cb=progress_cb)
     else:
+        if progress_cb is not None:
+            progress_cb("recognizing", 1, len(images))
         xml_paths = [chosen.recognize(images, work / "xml")]
 
     score = load_musicxml(xml_paths[0])

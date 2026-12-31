@@ -14,7 +14,8 @@ const state = {
   playStartCtxTime: 0,
   playOffsetSec: 0,
   activeNodes: [],
-  rafId: null
+  rafId: null,
+  omrAbort: null
 };
 
 const el = (id) => document.getElementById(id);
@@ -291,6 +292,94 @@ async function testOmrEndpoint() {
   }
 }
 
+function setOmrProgress(visible, label = "", percent = 0) {
+  const box = el("omr-progress-box");
+  if (!box) return;
+  box.hidden = !visible;
+  const lbl = el("omr-progress-label");
+  const bar = el("omr-progress-bar");
+  if (lbl && label) lbl.textContent = label;
+  if (bar) bar.value = Math.max(0, Math.min(100, Math.round(percent)));
+}
+
+function cancelActiveOmr() {
+  if (state.omrAbort) {
+    state.omrAbort.abort();
+    state.omrAbort = null;
+  }
+  setOmrProgress(false);
+}
+
+function sleepWithAbort(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Cancelled", "AbortError"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Cancelled", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function formatJobProgress(job) {
+  if (job.status === "queued") {
+    const pos = job.queue_position || 1;
+    return { label: `Queued (position ${pos})...`, pct: 4 };
+  }
+  if (job.stage === "rendering") {
+    return { label: "Rendering PDF pages...", pct: 10 };
+  }
+  if (job.stage === "validating") {
+    return { label: "Validating recognized score...", pct: 95 };
+  }
+  if (job.stage === "recognizing") {
+    const cur = Math.max(1, job.page_current || 1);
+    const total = Math.max(cur, job.page_total || 1);
+    const pct = Math.min(90, Math.round(((cur - 0.5) / total) * 85) + 8);
+    return { label: `Recognizing page ${cur} of ${total}...`, pct };
+  }
+  if (job.status === "done") {
+    return { label: "Done", pct: 100 };
+  }
+  return { label: "Processing sheet music...", pct: 20 };
+}
+
+async function pollOmrJob(endpoint, jobId, pollIntervalMs, signal) {
+  const interval = Math.max(500, pollIntervalMs || 1500);
+  while (!signal.aborted) {
+    await sleepWithAbort(interval, signal);
+    const resp = await fetch(`${endpoint}/api/jobs/${encodeURIComponent(jobId)}`, { signal });
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const errJson = await resp.json();
+        if (errJson && errJson.detail) detail = String(errJson.detail);
+      } catch {
+        // Ignore non JSON body
+      }
+      throw new Error(detail);
+    }
+    const job = await resp.json();
+    const prog = formatJobProgress(job);
+    setOmrProgress(true, prog.label, prog.pct);
+    setOmrStatus(prog.label);
+    if (job.status === "done") {
+      return job.result;
+    }
+    if (job.status === "error") {
+      throw new Error(job.error || "OMR processing failed.");
+    }
+  }
+  throw new DOMException("Cancelled", "AbortError");
+}
+
 async function runRemoteOmr(file) {
   if (file.size > MAX_OMR_BYTES) {
     showError("File exceeds the 10 MB free tier limit. Please compress or split the PDF to 5 pages or fewer.");
@@ -301,6 +390,10 @@ async function runRemoteOmr(file) {
     return;
   }
 
+  cancelActiveOmr();
+  const abortController = new AbortController();
+  state.omrAbort = abortController;
+
   const endpoint = getOmrEndpoint();
   const solo = Boolean(el("omr-solo-toggle")?.checked);
   const preprocess = Boolean(el("omr-preprocess-toggle")?.checked);
@@ -308,7 +401,8 @@ async function runRemoteOmr(file) {
   convertBtn.disabled = true;
   convertBtn.textContent = "Recognizing sheet...";
   setStatus("Recognizing PDF/photo...", "loading");
-  setOmrStatus("Waking OMR engine and recognizing sheet music (usually 10 to 30s)...");
+  setOmrProgress(true, "Uploading sheet music...", 3);
+  setOmrStatus("Uploading sheet music to free OMR Space...");
   showError("");
 
   try {
@@ -318,24 +412,58 @@ async function runRemoteOmr(file) {
     form.append("preprocess", String(preprocess));
     form.append("max_pages", "5");
 
-    const resp = await fetch(`${endpoint}/api/omr`, {
+    let data = null;
+    const jobResp = await fetch(`${endpoint}/api/jobs`, {
       method: "POST",
-      body: form
+      body: form,
+      signal: abortController.signal
     });
-    if (!resp.ok) {
-      let detail = `HTTP ${resp.status}`;
+
+    if (jobResp.status === 404 || jobResp.status === 405) {
+      // Backwards compatibility with older synchronous /api/omr deployments
+      setOmrProgress(true, "Recognizing sheet music (sync fallback)...", 35);
+      setOmrStatus("Recognizing sheet music (synchronous endpoint)...");
+      const syncForm = new FormData();
+      syncForm.append("file", file);
+      syncForm.append("solo", String(solo));
+      syncForm.append("preprocess", String(preprocess));
+      syncForm.append("max_pages", "5");
+      const syncResp = await fetch(`${endpoint}/api/omr`, {
+        method: "POST",
+        body: syncForm,
+        signal: abortController.signal
+      });
+      if (!syncResp.ok) {
+        let detail = `HTTP ${syncResp.status}`;
+        try {
+          const errJson = await syncResp.json();
+          if (errJson && errJson.detail) detail = String(errJson.detail);
+        } catch {
+          // Ignore non JSON error body
+        }
+        throw new Error(detail);
+      }
+      data = await syncResp.json();
+    } else if (!jobResp.ok) {
+      let detail = `HTTP ${jobResp.status}`;
       try {
-        const errJson = await resp.json();
+        const errJson = await jobResp.json();
         if (errJson && errJson.detail) detail = String(errJson.detail);
       } catch {
         // Ignore non JSON error body
       }
       throw new Error(detail);
+    } else {
+      const ticket = await jobResp.json();
+      const pos = ticket.queue_position || 1;
+      setOmrProgress(true, `Queued (position ${pos})...`, 5);
+      setOmrStatus(`Job queued (position ${pos})...`);
+      data = await pollOmrJob(endpoint, ticket.job_id, ticket.poll_interval_ms, abortController.signal);
     }
 
-    const data = await resp.json();
     const scoreBytes = new TextEncoder().encode(JSON.stringify(data.score));
     state.currentInput = { filename: `${baseStem(file.name)}.json`, bytes: scoreBytes };
+    setOmrProgress(true, "Done", 100);
     setOmrStatus(
       `Recognized ${file.name} in ${data.elapsed_s}s (${data.flagged_measures?.length || 0} flagged bars).`,
       false,
@@ -343,8 +471,15 @@ async function runRemoteOmr(file) {
     );
     await runConversion();
     setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
+    setTimeout(() => setOmrProgress(false), 1200);
   } catch (err) {
+    if (err && err.name === "AbortError") {
+      setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
+      setOmrStatus("OMR cancelled.");
+      return;
+    }
     console.error(err);
+    setOmrProgress(false);
     setStatus(`Ready · sheet2midi v${state.result?.version || "0.6.0"}`, "ok");
     setOmrStatus(`OMR failed: ${err.message || err}`, true, false);
     showError(
@@ -352,6 +487,9 @@ async function runRemoteOmr(file) {
       'Make sure the OMR Space is online, or run locally: pip install "sheet2midi[omr,pdf]" && sheet2midi convert score.pdf -o out.mid'
     );
   } finally {
+    if (state.omrAbort === abortController) {
+      state.omrAbort = null;
+    }
     convertBtn.disabled = !state.currentInput;
     convertBtn.textContent = "Convert to MIDI";
   }
@@ -778,6 +916,10 @@ function bindEvents() {
   const omrTestBtn = el("omr-test-btn");
   if (omrTestBtn) {
     omrTestBtn.addEventListener("click", testOmrEndpoint);
+  }
+  const omrCancelBtn = el("omr-cancel-btn");
+  if (omrCancelBtn) {
+    omrCancelBtn.addEventListener("click", cancelActiveOmr);
   }
 }
 

@@ -46,6 +46,14 @@
           <span class="muted">or click to choose a file from your device</span>
         </label>
 
+        <div id="omr-progress-box" class="omr-progress-box" hidden>
+          <div class="omr-progress-head">
+            <span id="omr-progress-label" class="omr-progress-label">Queued...</span>
+            <button id="omr-cancel-btn" type="button" class="btn-link">Cancel</button>
+          </div>
+          <progress id="omr-progress-bar" class="omr-progress-bar" max="100" value="0"></progress>
+        </div>
+
         <div class="sample-section">
           <span class="section-label">Try a bundled sample</span>
           <div class="sample-grid">
