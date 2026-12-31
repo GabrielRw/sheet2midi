@@ -24,7 +24,7 @@ def stage_space_bundle(out_dir: Path) -> Path:
         else:
             shutil.copy2(item, dest)
 
-    for rel in ("pyproject.toml", "README.md", "LICENSE"):
+    for rel in ("pyproject.toml", "LICENSE"):
         shutil.copy2(REPO_ROOT / rel, out_dir / rel)
 
     shutil.copytree(
