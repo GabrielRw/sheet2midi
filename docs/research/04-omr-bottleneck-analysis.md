@@ -218,3 +218,22 @@ Downloaded to `/Volumes/Crucial X9/Development/New Projects/sheet2midi/checkpoin
 * `config.json` (`854K`, gitignored)
 * `mono_experiment_metrics.json` (`9.3K`, tracked)
 * Colab VM stopped cleanly (`Active assignments: 0`, `974.06` compute units remaining).
+
+## Head to Head Backend Benchmark on Hansen Cornet Sonata Op. 18 (1903 Scan)
+
+Both `--backend smt` (local Apple Silicon MPS with `smt_monophonic_vintage_v1`) and `--backend homr --solo` (Phase 1 instrumented `homr` using SegNet staff detection) were run across all 5 solo cornet pages (pages 14 to 18) of the 1903 Wilhelm Hansen public domain scan of Thorvald Hansen, Sonata Op. 18.
+
+| Movement | `--backend smt` (MPS) | `--backend homr --solo` |
+| --- | --- | --- |
+| Mvt 1 (pages 14, 15) | `11` systems, `70` measures, `136` notes, `64` `BEAT_SUM` errors, `28.8s` | `106` measures, `476` notes, `1` `BEAT_SUM` error (Piano cue voice 2), `5` low confidence flags, `45.2s` |
+| Mvt 2 (page 16) | `1` system (`2721 x 3571` uncropped blob), `2` measures, `0` notes, `1` `PARTIAL_FINAL_BAR`, `3.7s` | `68` measures, `223` notes, `2` `BEAT_SUM` errors (Piano cue voice 2), `1` low confidence flag, `19.6s` |
+| Mvt 3 (pages 17, 18) | `22` systems, `184` measures, `348` notes, `156` `BEAT_SUM` errors, `1` `TIE_ORPHAN_STOP`, `34.2s` | `207` measures, `412` notes, `0` `BEAT_SUM` errors, `5` low confidence flags, `64.7s` |
+| **Total (5 pages)** | **`256` measures, `484` notes, `220` `BEAT_SUM` errors** | **`381` measures, `1,111` notes, `3` `BEAT_SUM` errors (`0` in solo voice 1)** |
+
+### Key Takeaways
+* `homr --solo` won decisively on full dense 1903 Internet Archive concerto scans and served as the base for the live TrumpetRank Hansen Op. 18 edition (`0` solo voice 1 `BEAT_SUM` errors across all `381` measures, plus `160` slurs and `76` dynamics; visual audit fixed 1 missed sharp on Mvt 2 bar 59 and added 3 missed grace notes).
+* `smt_monophonic_vintage_v1` runs fast locally on Apple Silicon MPS and works well on clean, pre cropped single staff plates (such as the Brandt Op. 12 opening strips).
+* On full noisy scans, `smt` failed due to two concrete bottlenecks:
+  1. `crop_system_strips` uses raw horizontal projection, which merged the entire `page-016` image into one blob when speckles bridged whitespace between staves. Replacing it with a deskew, despeckle, and SegNet staff cropper is required.
+  2. Training volume (`1,000` JAZZMUS staves plus `692` SMB classical staves) is still far too small to generalize across dense 1903 concerto engraving, multirests, cues, and full page sequences.
+

@@ -191,6 +191,7 @@ def _cmd_omr(args: argparse.Namespace) -> int:
         adaptive_slice=bool(args.slice and not args.no_slice),
         solo_mode=bool(args.solo),
         preprocess=bool(args.preprocess),
+        smt_checkpoint=args.smt_checkpoint,
     )
     out_path = score.save_json(args.output)
     omr_conf = (score.source or {}).get("omr_confidence") if isinstance(score.source, dict) else None
@@ -734,7 +735,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_omr = sub.add_parser("omr", help="Run OMR on a PDF or image and save ScoreIR JSON.")
     p_omr.add_argument("input", help="Input PDF or image file.")
     p_omr.add_argument("-o", "--output", required=True, help="Output ScoreIR JSON path.")
-    p_omr.add_argument("--backend", default="auto", help="OMR backend (auto, homr, audiveris).")
+    p_omr.add_argument("--backend", default="auto", help="OMR backend (auto, homr, audiveris, smt).")
+    p_omr.add_argument("--smt-checkpoint", default=None, help="Optional SMT checkpoint directory for --backend smt.")
     p_omr.add_argument("--dpi", type=int, default=300, help="Render DPI for PDF input.")
     p_omr.add_argument("--no-confidence", action="store_true", help="Disable homr logit confidence extraction.")
     p_omr.add_argument("--slice", action="store_true", help="Enable experimental adaptive overlapping staff crop slicing.")

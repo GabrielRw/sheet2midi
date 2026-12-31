@@ -26,6 +26,7 @@ from ..schema import (
 from .homr_instrumented import is_homr_python_available, run_homr_with_diagnostics
 from .musicxml import load_musicxml
 from .pdf_render import render_pdf_pages
+from .smt_omr import SmtBackend
 
 
 class OMRBackend(ABC):
@@ -132,7 +133,10 @@ class AudiverisBackend(OMRBackend):
 def detect_available_backends() -> list[str]:
     """Return names of OMR backends currently available on this machine."""
     backends: list[OMRBackend] = [HomrBackend(), AudiverisBackend()]
-    return [b.name for b in backends if b.is_available()]
+    names = [b.name for b in backends if b.is_available()]
+    if SmtBackend().is_available():
+        names.append("smt")
+    return names
 
 
 def run_omr(
@@ -145,6 +149,7 @@ def run_omr(
     adaptive_slice: bool = False,
     solo_mode: bool = False,
     preprocess: bool = False,
+    smt_checkpoint: Union[str, Path, None] = None,
 ) -> ScoreIR:
     """Run OMR on a PDF or image and parse the resulting MusicXML into ScoreIR."""
     src = Path(input_path)
@@ -155,6 +160,16 @@ def run_omr(
         images = render_pdf_pages(src, work / "pages", dpi=dpi)
     else:
         images = [src]
+
+    if backend == "smt":
+        smt = SmtBackend(checkpoint=Path(smt_checkpoint) if smt_checkpoint else None)
+        if not smt.is_available():
+            raise RuntimeError(
+                f"Requested OMR backend 'smt' is not available (checkpoint: {smt.checkpoint})."
+            )
+        score = smt.recognize_to_score(images, work / "smt", title=src.stem)
+        score.source["input"] = str(src)
+        return score
 
     registry: dict[str, OMRBackend] = {
         "homr": HomrBackend(),
@@ -173,7 +188,7 @@ def run_omr(
             )
     else:
         if backend not in registry:
-            raise ValueError(f"Unknown OMR backend: {backend!r}. Expected auto, homr, or audiveris.")
+            raise ValueError(f"Unknown OMR backend: {backend!r}. Expected auto, homr, audiveris, or smt.")
         chosen = registry[backend]
         if not chosen.is_available():
             raise RuntimeError(f"Requested OMR backend {backend!r} is not installed.")
