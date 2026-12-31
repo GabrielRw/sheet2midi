@@ -9,7 +9,7 @@ import math
 import shutil
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .pdf_render import preprocess_scan_image
 
@@ -480,6 +480,7 @@ def run_homr_with_diagnostics(
     preprocess: bool = False,
     max_slice_aspect: float = 6.8,
     min_slice_width: int = 1500,
+    progress_cb: Callable[[str, int, int], None] | None = None,
 ) -> tuple[list[Path], dict[str, Any]]:
     """Run homr in process with logit confidence tracking, optional adaptive slicing, and solo mode."""
     import numpy as np
@@ -723,7 +724,10 @@ def run_homr_with_diagnostics(
                 title_detection=False,
             )
             xml_args = XmlGeneratorArguments()
+            total_pages = len(image_paths)
             for idx, img in enumerate(image_paths, start=1):
+                if progress_cb is not None:
+                    progress_cb("recognizing", idx, total_pages)
                 staged = work_dir / f"page-{idx:04d}_{img.name}"
                 if preprocess:
                     preprocess_scan_image(img, staged)

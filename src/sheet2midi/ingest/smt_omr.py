@@ -6,7 +6,7 @@ import json
 import re
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ..schema import (
     KeySignature,
@@ -313,6 +313,7 @@ class SmtBackend:
         *,
         title: str = "SMT OMR",
         instrument: str = "trumpet_bb",
+        progress_cb: Callable[[str, int, int], None] | None = None,
     ) -> ScoreIR:
         import torch
         from PIL import Image
@@ -338,7 +339,10 @@ class SmtBackend:
         system_texts: list[str] = []
         system_records: list[dict[str, Any]] = []
 
+        total_pages = len(image_paths)
         for page_idx, img_path in enumerate(image_paths, start=1):
+            if progress_cb is not None:
+                progress_cb("recognizing", page_idx, total_pages)
             raw_strips = crop_system_strips(img_path, strips_dir / f"p{page_idx:03d}")
             strips = filter_musical_staff_strips(raw_strips)
             if not strips:
