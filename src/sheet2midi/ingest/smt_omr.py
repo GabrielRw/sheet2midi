@@ -239,6 +239,108 @@ def ekern_to_score_ir(
     return ScoreIR(title=title, parts=[part])
 
 
+def cluster_staff_mask_bands(
+    staff_mask: Any,
+    *,
+    min_line_width_frac: float = 0.25,
+    max_line_gap_px: int = 25,
+    min_core_height: int = 15,
+    pad_ratio: float = 1.2,
+) -> list[tuple[int, int]]:
+    """Cluster horizontal staff line rows from a binary SegNet staff mask into padded bands."""
+    import numpy as np
+
+    mask = np.asarray(staff_mask)
+    if mask.ndim != 2 or mask.shape[0] < 20 or mask.shape[1] < 50:
+        return []
+    h, w = mask.shape
+    row_sum = (mask > 0).sum(axis=1)
+    thr = max(50, int(round(w * min_line_width_frac)))
+    active = row_sum >= thr
+
+    cores: list[tuple[int, int]] = []
+    y = 0
+    while y < h:
+        if not active[y]:
+            y += 1
+            continue
+        y0 = y
+        gap = 0
+        while y < h:
+            if active[y]:
+                gap = 0
+            else:
+                gap += 1
+                if gap > max_line_gap_px:
+                    break
+            y += 1
+        y1 = min(h, y - gap)
+        if (y1 - y0) >= min_core_height:
+            cores.append((y0, y1))
+
+    if not cores:
+        return []
+
+    bands: list[tuple[int, int]] = []
+    for idx, (c0, c1) in enumerate(cores):
+        ch = max(1, c1 - c0)
+        pad = max(24, int(round(ch * pad_ratio)))
+        top = max(0, c0 - pad)
+        bot = min(h, c1 + pad)
+        if idx > 0:
+            prev_mid = (cores[idx - 1][1] + c0) // 2
+            top = max(top, prev_mid)
+        if idx + 1 < len(cores):
+            next_mid = (c1 + cores[idx + 1][0]) // 2
+            bot = min(bot, next_mid)
+        if bot > top:
+            bands.append((top, bot))
+    return bands
+
+
+def crop_staff_strips_segnet(image_path: Path, out_dir: Path) -> list[Path]:
+    """Use homr's SegNet staff line segmentation mask to crop clean 300 DPI single staff strips."""
+    import os
+
+    from homr.main import load_and_preprocess_predictions
+    from homr.segmentation.config import segnet_path_onnx, segnet_path_onnx_fp16
+    from PIL import Image
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    use_gpu = os.path.exists(segnet_path_onnx_fp16) and not os.path.exists(segnet_path_onnx)
+    preds, debug, to_input_image = load_and_preprocess_predictions(
+        str(image_path), False, False, use_gpu
+    )
+    try:
+        mask_bands = cluster_staff_mask_bands(preds.staff)
+        if not mask_bands:
+            return []
+
+        orig = Image.open(image_path).convert("L")
+        ow, oh = orig.size
+        mh, mw = preds.staff.shape[:2]
+
+        strips: list[Path] = []
+        for idx, (my0, my1) in enumerate(mask_bands, start=1):
+            try:
+                _, oy0 = to_input_image.map_point(mw * 0.5, float(my0))
+                _, oy1 = to_input_image.map_point(mw * 0.5, float(my1))
+                top = max(0, min(oh - 1, int(round(oy0))))
+                bot = max(top + 1, min(oh, int(round(oy1))))
+            except Exception:
+                scale_y = float(oh) / max(1.0, float(mh))
+                top = max(0, min(oh - 1, int(round(my0 * scale_y))))
+                bot = max(top + 1, min(oh, int(round(my1 * scale_y))))
+
+            dest = out_dir / f"{image_path.stem}-sys-{idx:02d}.png"
+            orig.crop((0, top, ow, bot)).save(dest)
+            strips.append(dest)
+        return strips
+    finally:
+        if hasattr(debug, "clean_debug_files_from_previous_runs"):
+            debug.clean_debug_files_from_previous_runs()
+
+
 def filter_musical_staff_strips(strip_paths: list[Path]) -> list[Path]:
     """Filter out page titles, headers, and tiny artifacts leaving real musical staff strips."""
     import numpy as np
@@ -248,12 +350,12 @@ def filter_musical_staff_strips(strip_paths: list[Path]) -> list[Path]:
     for sp in strip_paths:
         im = Image.open(sp).convert("L")
         w, h = im.size
-        if w < 600 or h < 70 or (w / max(1, h)) < 3.5:
+        if w < 400 or h < 55 or (w / max(1, h)) < 2.5:
             continue
         arr = np.asarray(im)
-        # Musical staves have at least 3 dark horizontal rows (staff lines) spanning >= 45% width
+        # Musical staves have at least 3 dark horizontal rows (staff lines) spanning >= 35% width
         row_dark_frac = (arr < 185).mean(axis=1)
-        staff_rows = int((row_dark_frac >= 0.45).sum())
+        staff_rows = int((row_dark_frac >= 0.35).sum())
         if staff_rows >= 3:
             kept.append(sp)
     return kept
@@ -340,11 +442,24 @@ class SmtBackend:
         system_records: list[dict[str, Any]] = []
 
         total_pages = len(image_paths)
+        cropper_used = "projection"
         for page_idx, img_path in enumerate(image_paths, start=1):
             if progress_cb is not None:
                 progress_cb("recognizing", page_idx, total_pages)
-            raw_strips = crop_system_strips(img_path, strips_dir / f"p{page_idx:03d}")
-            strips = filter_musical_staff_strips(raw_strips)
+            page_strip_dir = strips_dir / f"p{page_idx:03d}"
+            strips: list[Path] = []
+            try:
+                from .homr_instrumented import is_homr_python_available
+
+                if is_homr_python_available():
+                    strips = crop_staff_strips_segnet(img_path, page_strip_dir)
+                    if strips:
+                        cropper_used = "segnet"
+            except Exception:
+                strips = []
+            if not strips:
+                raw_strips = crop_system_strips(img_path, page_strip_dir)
+                strips = filter_musical_staff_strips(raw_strips)
             if not strips:
                 # If caller already passed a cropped single staff image, use it directly
                 strips = [img_path]
@@ -386,6 +501,7 @@ class SmtBackend:
         score.source = {
             "format": "omr",
             "backend": "smt",
+            "cropper": cropper_used,
             "checkpoint": str(self.checkpoint),
             "device": device_name,
             "system_count": len(system_records),

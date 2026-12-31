@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Union
+from typing import Any, Union
 
 
 def render_pdf_pages(
@@ -127,6 +127,103 @@ def preprocess_scan_image(
     return dest
 
 
+def estimate_skew_angle(
+    gray_img: Any,
+    *,
+    max_angle: float = 2.0,
+    step: float = 0.25,
+) -> float:
+    """Estimate mild page skew angle (degrees) by maximizing horizontal projection variance."""
+    import numpy as np
+    from PIL import Image
+
+    w, h = gray_img.size
+    if w < 100 or h < 100:
+        return 0.0
+    scale = min(1.0, 800.0 / float(max(w, h)))
+    small_w = max(64, int(round(w * scale)))
+    small_h = max(64, int(round(h * scale)))
+    small = gray_img.resize((small_w, small_h), Image.Resampling.BILINEAR) if scale < 1.0 else gray_img
+
+    best_angle = 0.0
+    best_score = -1.0
+    steps = int(round((2.0 * max_angle) / step))
+    for i in range(steps + 1):
+        angle = -max_angle + i * step
+        rot = small.rotate(angle, resample=Image.Resampling.BILINEAR, fillcolor=255)
+        arr = np.asarray(rot, dtype=np.uint8)
+        row_proj = (arr < 185).mean(axis=1)
+        score = float(np.var(row_proj))
+        if score > best_score:
+            best_score = score
+            best_angle = angle
+    return round(best_angle, 3)
+
+
+def detect_staff_bands_projection(
+    gray_img: Any,
+    *,
+    min_line_width_frac: float = 0.30,
+    min_staff_height: int = 16,
+    pad_ratio: float = 1.2,
+) -> list[tuple[int, int]]:
+    """Detect individual 5 line staff vertical bands via robust staff line peak clustering.
+
+    Immune to inter staff slurs, page dust speckles, crossing stems, and dark scan borders.
+    """
+    import numpy as np
+    from PIL import ImageOps
+
+    norm = ImageOps.autocontrast(gray_img.convert("L"), cutoff=1)
+    arr = np.asarray(norm, dtype=np.uint8)
+    h, w = arr.shape[:2]
+    if h < 40 or w < 120:
+        return []
+
+    row_dark = (arr < 185).mean(axis=1)
+    # Ignore full width dark scan borders (> 96% ink)
+    is_staff_row = (row_dark >= min_line_width_frac) & (row_dark <= 0.96)
+    active_ys = np.flatnonzero(is_staff_row)
+    if active_ys.size == 0:
+        return []
+
+    max_gap = max(12, int(h * 0.015))
+    max_core_h = max(min_staff_height + 10, int(h * 0.14))
+    cores: list[tuple[int, int]] = []
+    start = int(active_ys[0])
+    prev = start
+    for y_val in active_ys[1:]:
+        y = int(y_val)
+        if (y - prev) > max_gap:
+            core_h = prev - start + 1
+            if min_staff_height <= core_h <= max_core_h:
+                cores.append((start, prev + 1))
+            start = y
+        prev = y
+    core_h = prev - start + 1
+    if min_staff_height <= core_h <= max_core_h:
+        cores.append((start, prev + 1))
+
+    if not cores:
+        return []
+
+    bands: list[tuple[int, int]] = []
+    for idx, (c0, c1) in enumerate(cores):
+        ch = max(1, c1 - c0)
+        pad = max(24, int(round(ch * pad_ratio)))
+        top = max(0, c0 - pad)
+        bot = min(h, c1 + pad)
+        if idx > 0:
+            prev_mid = (cores[idx - 1][1] + c0) // 2
+            top = max(top, prev_mid)
+        if idx + 1 < len(cores):
+            next_mid = (c1 + cores[idx + 1][0]) // 2
+            bot = min(bot, next_mid)
+        if bot > top:
+            bands.append((top, bot))
+    return bands
+
+
 def crop_system_strips(
     image_path: Union[str, Path],
     out_dir: Union[str, Path],
@@ -146,10 +243,34 @@ def crop_system_strips(
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     img = Image.open(src).convert("L")
+
+    # Attempt skew correction and staff core peak clustering first (resists noisy scans)
+    try:
+        angle = estimate_skew_angle(img)
+        work_img = (
+            img.rotate(angle, resample=Image.Resampling.BILINEAR, fillcolor=255)
+            if abs(angle) >= 0.25
+            else img
+        )
+        core_bands = detect_staff_bands_projection(work_img)
+    except ImportError:
+        work_img = img
+        core_bands = []
+
+    if core_bands:
+        strips: list[Path] = []
+        w, _ = work_img.size
+        for idx, (top, bot) in enumerate(core_bands, start=1):
+            strip = work_img.crop((0, top, w, bot))
+            dest = out / f"{src.stem}-sys-{idx:02d}.png"
+            strip.save(dest)
+            strips.append(dest)
+        return strips
+
+    # Fallback: legacy horizontal ink gap splitter for sparse or synthetic fixtures
     w, h = img.size
     pixels = img.load()
 
-    # Horizontal ink density projection
     has_ink: list[bool] = []
     min_dark = max(5, int(w * 0.008))
     for y in range(h):
@@ -161,7 +282,6 @@ def crop_system_strips(
                     break
         has_ink.append(dark >= min_dark)
 
-    # Group non empty horizontal bands separated by at least min_gap_px blank rows
     bands: list[tuple[int, int]] = []
     y = 0
     while y < h:
@@ -184,7 +304,7 @@ def crop_system_strips(
             pad_bot = min(h, end + 16)
             bands.append((pad_top, pad_bot))
 
-    strips: list[Path] = []
+    strips = []
     for idx, (top, bot) in enumerate(bands, start=1):
         strip = img.crop((0, top, w, bot))
         dest = out / f"{src.stem}-sys-{idx:02d}.png"
