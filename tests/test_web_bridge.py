@@ -10,7 +10,12 @@ import zipfile
 from pathlib import Path
 
 from sheet2midi.midi.smf import parse_midi, verify_midi
-from sheet2midi.web_bridge import convert_bytes_for_web, convert_ekern_for_web, list_web_profiles
+from sheet2midi.web_bridge import (
+    convert_bytes_for_web,
+    convert_ekern_for_web,
+    convert_musicxml_pages_for_web,
+    list_web_profiles,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -129,6 +134,30 @@ class TestWebBridge(unittest.TestCase):
         self.assertIn("<mei", res["mei_xml"])
         midi_bytes = base64.b64decode(res["midi_b64"])
         self.assertEqual(verify_midi(parse_midi(midi_bytes)), [])
+
+    def test_convert_musicxml_pages_for_web_merges_pages(self) -> None:
+        xml_text = (REPO_ROOT / "examples" / "piano_polyphonic.musicxml").read_text(encoding="utf-8")
+        single = convert_musicxml_pages_for_web("single.png", [xml_text], profile="piano")
+        merged = convert_musicxml_pages_for_web("multi.pdf", [xml_text, xml_text], profile="piano")
+        self.assertEqual(merged["measure_count"], single["measure_count"] * 2)
+        self.assertIn("score_json", merged)
+        midi_bytes = base64.b64decode(merged["midi_b64"])
+        self.assertEqual(verify_midi(parse_midi(midi_bytes)), [])
+
+        untitled_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Trumpet</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>1</divisions>'
+            '<time><beats>4</beats><beat-type>4</beat-type></time>'
+            '<clef><sign>G</sign><line>2</line></clef></attributes>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch>'
+            '<duration>4</duration><type>whole</type></note>'
+            '</measure></part></score-partwise>'
+        )
+        untitled = convert_musicxml_pages_for_web("charlier_solo.jpg", [untitled_xml])
+        self.assertEqual(untitled["title"], "charlier_solo")
 
 
 if __name__ == "__main__":

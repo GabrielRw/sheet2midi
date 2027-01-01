@@ -253,3 +253,79 @@ def convert_ekern_for_web(
     )
     result["score_json"] = score_json
     return result
+
+
+def convert_musicxml_pages_for_web(
+    filename: str,
+    xml_pages: list[str],
+    *,
+    profile: str | None = None,
+    humanize: float = 0.0,
+    piano_pedal: bool = True,
+    default_bpm: float | None = None,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Merge one or more MusicXML page strings and convert to MIDI, MEI 5, and playback events."""
+    if not xml_pages:
+        raise ValueError("No MusicXML pages were produced by the browser scanner.")
+
+    safe_name = Path(filename or "score.musicxml").name
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        paths: list[Path] = []
+        for idx, xml_str in enumerate(xml_pages, start=1):
+            p = tmp / f"page-{idx:04d}.musicxml"
+            p.write_text(xml_str, encoding="utf-8")
+            paths.append(p)
+
+        score = load_musicxml(paths[0])
+        if len(paths) > 1 and score.parts:
+            base_part = score.parts[0]
+            offset = max((m.number for m in base_part.measures), default=0)
+            for page_idx, xp in enumerate(paths[1:], start=2):
+                page_score = load_musicxml(xp)
+                if not page_score.parts:
+                    continue
+                part = page_score.parts[0]
+                id_map: dict[str, str] = {}
+                for m in part.measures:
+                    m.number += offset
+                    for ev in m.events:
+                        new_id = f"p{page_idx}_{ev.id}"
+                        id_map[ev.id] = new_id
+                        ev.id = new_id
+                    base_part.measures.append(m)
+                for s in part.slurs:
+                    s.start_event_id = id_map.get(s.start_event_id, s.start_event_id)
+                    s.end_event_id = id_map.get(s.end_event_id, s.end_event_id)
+                    base_part.slurs.append(s)
+                for d in part.dynamics:
+                    d.measure += offset
+                    base_part.dynamics.append(d)
+                for h in part.hairpins:
+                    h.start_measure += offset
+                    h.end_measure += offset
+                    base_part.hairpins.append(h)
+                for ex in part.expressions:
+                    ex.measure += offset
+                    base_part.expressions.append(ex)
+                for tm in page_score.tempo_marks:
+                    tm.measure += offset
+                    score.tempo_marks.append(tm)
+                offset = max((m.number for m in base_part.measures), default=offset)
+
+        if not score.title or score.title == paths[0].stem:
+            score.title = Path(safe_name).stem
+        score_json = json.dumps(score.to_dict(), ensure_ascii=False)
+
+    result = convert_bytes_for_web(
+        f"{Path(safe_name).stem}.json",
+        score_json.encode("utf-8"),
+        profile=profile,
+        humanize=humanize,
+        piano_pedal=piano_pedal,
+        default_bpm=default_bpm,
+        seed=seed,
+    )
+    result["score_json"] = score_json
+    return result

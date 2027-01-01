@@ -84,35 +84,10 @@ function getOmrEndpoint() {
   return param || DEFAULT_OMR_ENDPOINT;
 }
 
-function getLocalModelBaseUrl() {
+function getHomrModelBaseUrl() {
   const param = (urlParams.get("model") || "").trim().replace(/\/+$/, "");
   if (param) return param;
-  return window.Sheet2MidiLocalOmr?.DEFAULT_MODEL_BASE_URL || "./models/smt";
-}
-
-async function isRemoteOmrReachable(endpoint, timeoutMs = 12000) {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const resp = await fetch(`${endpoint}/health`, { signal: controller.signal });
-      if (resp.status === 503 && attempt === 0) {
-        setStatus("Waking cloud scanner...", "loading");
-        setOmrProgress(true, "Waking cloud scanner...", 3);
-        clearTimeout(timer);
-        await new Promise((resolve) => setTimeout(resolve, 4000));
-        continue;
-      }
-      if (!resp.ok) return false;
-      const info = await resp.json();
-      return Boolean(info && info.status === "ok");
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return false;
+  return window.Sheet2MidiHomrLocal?.DEFAULT_MODEL_BASE_URL || "./models/homr";
 }
 
 function getPianoExpressionSettings() {
@@ -153,7 +128,7 @@ if str(pkg_dir) not in sys.path:
     sys.path.insert(0, str(pkg_dir))
 
 import sheet2midi
-from sheet2midi.web_bridge import convert_bytes_for_web, convert_ekern_for_web, list_web_profiles
+from sheet2midi.web_bridge import convert_bytes_for_web, convert_musicxml_pages_for_web, list_web_profiles
 `);
 
     const profilesJson = await pyodide.runPythonAsync("json.dumps(list_web_profiles())");
@@ -436,9 +411,9 @@ async function runRemoteOmr(file) {
   }
 }
 
-async function runLocalOmr(file) {
-  if (!window.Sheet2MidiLocalOmr) {
-    showError("In browser scan module failed to load.");
+async function runBrowserHomr(file) {
+  if (!window.Sheet2MidiHomrLocal) {
+    showError("Browser scanner module failed to load.");
     return;
   }
   if (!state.pyReady) {
@@ -454,34 +429,38 @@ async function runLocalOmr(file) {
   const abortController = new AbortController();
   state.omrAbort = abortController;
 
+  const selectedProfile = el("profile-select").value || "auto";
+  const inferSolo = selectedProfile !== "auto" && !PIANO_PROFILES.has(selectedProfile);
+
   setStatus("Scanning...", "loading");
-  setOmrProgress(true, "Preparing scanner...", 3);
+  setOmrProgress(true, "Preparing scanner...", 2);
   showError("");
 
   try {
-    const out = await window.Sheet2MidiLocalOmr.recognizeFile(file, {
-      modelBaseUrl: getLocalModelBaseUrl(),
+    const xmlPages = await window.Sheet2MidiHomrLocal.recognizeFile(state.pyodide, file, {
+      modelBaseUrl: getHomrModelBaseUrl(),
+      soloMode: inferSolo,
+      preprocess: true,
       signal: abortController.signal,
       onProgress: (label, pct) => setOmrProgress(true, label, pct)
     });
-    if (!out.systemTexts || out.systemTexts.length === 0) {
+    if (!xmlPages || xmlPages.length === 0) {
       throw new Error("No musical staves found on this file.");
     }
 
     setOmrProgress(true, "Building MIDI...", 96);
-    const profile = el("profile-select").value || "auto";
     const { pianoPedal, humanize } = getPianoExpressionSettings();
 
-    state.pyodide.globals.set("_in_ekern_filename", file.name);
-    state.pyodide.globals.set("_in_ekern_texts_json", JSON.stringify(out.systemTexts));
-    state.pyodide.globals.set("_in_profile", profile);
+    state.pyodide.globals.set("_in_xml_filename", file.name);
+    state.pyodide.globals.set("_in_xml_pages_json", JSON.stringify(xmlPages));
+    state.pyodide.globals.set("_in_profile", selectedProfile);
     state.pyodide.globals.set("_in_humanize", humanize);
     state.pyodide.globals.set("_in_piano_pedal", pianoPedal);
 
     const outJson = await state.pyodide.runPythonAsync(`
-res = convert_ekern_for_web(
-    _in_ekern_filename,
-    json.loads(_in_ekern_texts_json),
+res = convert_musicxml_pages_for_web(
+    _in_xml_filename,
+    json.loads(_in_xml_pages_json),
     profile=_in_profile,
     humanize=_in_humanize,
     piano_pedal=bool(_in_piano_pedal),
@@ -510,7 +489,7 @@ json.dumps(res)
     console.error(err);
     setOmrProgress(false);
     setStatus("Ready", "ok");
-    showError(`Local scan failed (${err.message || err}). Please try again.`);
+    showError(`Could not scan file (${err.message || err}). Please try again.`);
   } finally {
     if (state.omrAbort === abortController) {
       state.omrAbort = null;
@@ -524,20 +503,11 @@ async function handleFile(file) {
   showError("");
   const lower = file.name.toLowerCase();
   if (OMR_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    const forcedMode = urlParams.get("mode");
     const hasCustomOmr = Boolean((urlParams.get("omr") || "").trim());
-    if (forcedMode === "local") {
-      await runLocalOmr(file);
-    } else if (hasCustomOmr) {
+    if (hasCustomOmr) {
       await runRemoteOmr(file);
     } else {
-      setStatus("Checking scanner...", "loading");
-      const remoteOk = await isRemoteOmrReachable(getOmrEndpoint(), 12000);
-      if (remoteOk) {
-        await runRemoteOmr(file);
-      } else {
-        await runLocalOmr(file);
-      }
+      await runBrowserHomr(file);
     }
     return;
   }
