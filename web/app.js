@@ -87,11 +87,22 @@ function getOmrEndpoint() {
 function getLocalModelBaseUrl() {
   const param = (urlParams.get("model") || "").trim().replace(/\/+$/, "");
   if (param) return param;
-  return window.Sheet2MidiLocalOmr?.DEFAULT_MODEL_BASE_URL || "https://huggingface.co/GabrielRw/sheet2midi-smt-onnx/resolve/main";
+  return window.Sheet2MidiLocalOmr?.DEFAULT_MODEL_BASE_URL || "./models/smt";
 }
 
-function getOmrMode() {
-  return urlParams.get("mode") === "local" ? "local" : "remote";
+async function isRemoteOmrReachable(endpoint, timeoutMs = 2500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(`${endpoint}/health`, { signal: controller.signal });
+    if (!resp.ok) return false;
+    const info = await resp.json();
+    return Boolean(info && info.status === "ok");
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function getPianoExpressionSettings() {
@@ -503,10 +514,20 @@ async function handleFile(file) {
   showError("");
   const lower = file.name.toLowerCase();
   if (OMR_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    if (getOmrMode() === "local") {
+    const forcedMode = urlParams.get("mode");
+    const hasCustomOmr = Boolean((urlParams.get("omr") || "").trim());
+    if (forcedMode === "local") {
       await runLocalOmr(file);
-    } else {
+    } else if (hasCustomOmr) {
       await runRemoteOmr(file);
+    } else {
+      setStatus("Checking scanner...", "loading");
+      const remoteOk = await isRemoteOmrReachable(getOmrEndpoint(), 2500);
+      if (remoteOk) {
+        await runRemoteOmr(file);
+      } else {
+        await runLocalOmr(file);
+      }
     }
     return;
   }
@@ -790,7 +811,9 @@ function bindEvents() {
 
   fileInput.addEventListener("change", (ev) => {
     if (ev.target.files && ev.target.files[0]) {
-      handleFile(ev.target.files[0]);
+      const picked = ev.target.files[0];
+      ev.target.value = "";
+      handleFile(picked);
     }
   });
 

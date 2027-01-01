@@ -11,7 +11,7 @@
   const PDFJS_MODULE = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.min.mjs`;
   const PDFJS_WORKER = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.worker.min.mjs`;
   const CACHE_NAME = "sheet2midi-smt-onnx-v1";
-  const DEFAULT_MODEL_BASE_URL = "https://huggingface.co/GabrielRw/sheet2midi-smt-onnx/resolve/main";
+  const DEFAULT_MODEL_BASE_URL = "./models/smt";
   const MAX_LOCAL_PAGES = 5;
 
   let ortPromise = null;
@@ -290,10 +290,10 @@
         const idx = rowStart + x * 4;
         const lum = 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
         const norm = ((lum - lo) * 255) / span;
-        if (norm < 185) dark += 1;
+        if (norm < 195) dark += 1;
       }
       const frac = dark / Math.max(1, Math.ceil(w / 2));
-      if (frac >= 0.30 && frac <= 0.96) {
+      if (frac >= 0.24 && frac <= 0.96) {
         activeYs.push(y);
       }
     }
@@ -368,11 +368,39 @@
     ctx.drawImage(pageCanvas, 0, y0, srcW, srcH, 0, 0, newW, newH);
 
     const rgba = ctx.getImageData(0, 0, outW, outH).data;
-    const floatData = new Float32Array(outW * outH);
-    for (let i = 0; i < floatData.length; i += 1) {
+    const lums = new Float32Array(outW * outH);
+    const hist = new Int32Array(256);
+    for (let i = 0; i < lums.length; i += 1) {
       const p = i * 4;
       const lum = 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
-      floatData[i] = lum / 255.0;
+      lums[i] = lum;
+      hist[Math.max(0, Math.min(255, Math.round(lum)))] += 1;
+    }
+    const lowTarget = Math.floor(lums.length * 0.01);
+    const highTarget = Math.floor(lums.length * 0.99);
+    let acc = 0;
+    let lo = 0;
+    let hi = 255;
+    for (let v = 0; v < 256; v += 1) {
+      acc += hist[v];
+      if (acc >= lowTarget) {
+        lo = v;
+        break;
+      }
+    }
+    acc = 0;
+    for (let v = 255; v >= 0; v -= 1) {
+      acc += hist[v];
+      if (lums.length - acc <= highTarget) {
+        hi = v;
+        break;
+      }
+    }
+    const span = Math.max(1, hi - lo);
+    const floatData = new Float32Array(lums.length);
+    for (let i = 0; i < lums.length; i += 1) {
+      const norm = Math.max(0, Math.min(255, ((lums[i] - lo) * 255) / span));
+      floatData[i] = norm / 255.0;
     }
     return new ort.Tensor("float32", floatData, [1, 1, outH, outW]);
   }
