@@ -23,9 +23,9 @@ COPY src /app/src
 COPY app.py /app/app.py
 RUN pip install --no-cache-dir --no-deps .
 
-# Best effort weight warm up so first user request avoids downloading ONNX files at runtime
-RUN python -c "import homr; print('homr imported:', getattr(homr, '__file__', 'ok'))" && \
-    chown -R user:user /app /home/user
+# Bake homr CPU ONNX models into the image so USER user never downloads at runtime
+RUN homr --init --no-title && \
+    chown -R user:user /app /home/user /usr/local/lib/python3.11/site-packages/homr
 
 USER user
 EXPOSE 7860

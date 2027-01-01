@@ -90,19 +90,29 @@ function getLocalModelBaseUrl() {
   return window.Sheet2MidiLocalOmr?.DEFAULT_MODEL_BASE_URL || "./models/smt";
 }
 
-async function isRemoteOmrReachable(endpoint, timeoutMs = 2500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(`${endpoint}/health`, { signal: controller.signal });
-    if (!resp.ok) return false;
-    const info = await resp.json();
-    return Boolean(info && info.status === "ok");
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
+async function isRemoteOmrReachable(endpoint, timeoutMs = 12000) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(`${endpoint}/health`, { signal: controller.signal });
+      if (resp.status === 503 && attempt === 0) {
+        setStatus("Waking cloud scanner...", "loading");
+        setOmrProgress(true, "Waking cloud scanner...", 3);
+        clearTimeout(timer);
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        continue;
+      }
+      if (!resp.ok) return false;
+      const info = await resp.json();
+      return Boolean(info && info.status === "ok");
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return false;
 }
 
 function getPianoExpressionSettings() {
@@ -522,7 +532,7 @@ async function handleFile(file) {
       await runRemoteOmr(file);
     } else {
       setStatus("Checking scanner...", "loading");
-      const remoteOk = await isRemoteOmrReachable(getOmrEndpoint(), 2500);
+      const remoteOk = await isRemoteOmrReachable(getOmrEndpoint(), 12000);
       if (remoteOk) {
         await runRemoteOmr(file);
       } else {

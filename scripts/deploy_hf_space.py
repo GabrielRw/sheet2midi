@@ -37,7 +37,7 @@ def stage_space_bundle(out_dir: Path) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Stage or deploy sheet2midi OMR Hugging Face Space.")
-    parser.add_argument("--repo-id", default=DEFAULT_SPACE_REPO, help="Target HF Space repo ID")
+    parser.add_argument("--repo-id", default="", help="Target HF Space repo ID (auto detects from token if omitted)")
     parser.add_argument("--out", default="/tmp/hf_sheet2midi_space", help="Staging directory")
     parser.add_argument("--dry-run", action="store_true", help="Only stage files without uploading")
     args = parser.parse_args()
@@ -56,14 +56,23 @@ def main() -> int:
         ) from exc
 
     api = HfApi(token=token)
-    api.create_repo(repo_id=args.repo_id, repo_type="space", space_sdk="docker", exist_ok=True)
+    repo_id = args.repo_id.strip()
+    if not repo_id:
+        try:
+            username = str(api.whoami().get("name") or "").strip()
+        except Exception:
+            username = ""
+        repo_id = f"{username}/sheet2midi-omr" if username else DEFAULT_SPACE_REPO
+    api.create_repo(repo_id=repo_id, repo_type="space", space_sdk="docker", exist_ok=True)
     api.upload_folder(
-        repo_id=args.repo_id,
+        repo_id=repo_id,
         repo_type="space",
         folder_path=str(staged),
         commit_message="Sync sheet2midi OMR Space bundle",
     )
-    print(f"Uploaded Space bundle to https://huggingface.co/spaces/{args.repo_id}")
+    space_host = repo_id.replace("/", "-").lower()
+    print(f"Uploaded Space bundle to https://huggingface.co/spaces/{repo_id}")
+    print(f"Space API URL: https://{space_host}.hf.space")
     return 0
 
 
