@@ -91,8 +91,7 @@ function getLocalModelBaseUrl() {
 }
 
 function getOmrMode() {
-  const sel = el("omr-mode-select");
-  return sel && sel.value === "local" ? "local" : "remote";
+  return urlParams.get("mode") === "local" ? "local" : "remote";
 }
 
 function getPianoExpressionSettings() {
@@ -152,8 +151,6 @@ from sheet2midi.web_bridge import convert_bytes_for_web, convert_ekern_for_web, 
     state.pyodide = pyodide;
     state.pyReady = true;
     setStatus("Ready", "ok");
-
-    await loadSample("solo_trumpet_expressive.json");
   } catch (err) {
     console.error(err);
     setStatus("Error", "error");
@@ -410,7 +407,7 @@ async function runRemoteOmr(file) {
     console.error(err);
     setOmrProgress(false);
     setStatus("Ready", "ok");
-    showError(`Could not scan file (${err.message || err}). Check your connection or switch scan mode in More options.`);
+    showError(`Could not scan file (${err.message || err}). Please check your connection and try again.`);
   } finally {
     if (state.omrAbort === abortController) {
       state.omrAbort = null;
@@ -453,15 +450,12 @@ async function runLocalOmr(file) {
     setOmrProgress(true, "Building MIDI...", 96);
     const profile = el("profile-select").value || "auto";
     const { pianoPedal, humanize } = getPianoExpressionSettings();
-    const rawBpm = el("bpm-input").value.trim();
-    const bpm = rawBpm ? parseFloat(rawBpm) : null;
 
     state.pyodide.globals.set("_in_ekern_filename", file.name);
     state.pyodide.globals.set("_in_ekern_texts_json", JSON.stringify(out.systemTexts));
     state.pyodide.globals.set("_in_profile", profile);
     state.pyodide.globals.set("_in_humanize", humanize);
     state.pyodide.globals.set("_in_piano_pedal", pianoPedal);
-    state.pyodide.globals.set("_in_bpm", bpm);
 
     const outJson = await state.pyodide.runPythonAsync(`
 res = convert_ekern_for_web(
@@ -470,7 +464,7 @@ res = convert_ekern_for_web(
     profile=_in_profile,
     humanize=_in_humanize,
     piano_pedal=bool(_in_piano_pedal),
-    default_bpm=_in_bpm,
+    default_bpm=None,
 )
 json.dumps(res)
 `);
@@ -495,7 +489,7 @@ json.dumps(res)
     console.error(err);
     setOmrProgress(false);
     setStatus("Ready", "ok");
-    showError(`Local scan failed (${err.message || err}). Try Cloud scan mode in More options.`);
+    showError(`Local scan failed (${err.message || err}). Please try again.`);
   } finally {
     if (state.omrAbort === abortController) {
       state.omrAbort = null;
@@ -504,22 +498,6 @@ json.dumps(res)
 }
 
 /* ---------- Conversion ---------- */
-async function loadSample(filename) {
-  try {
-    showError("");
-    const resp = await fetch(`./examples/${filename}`);
-    if (!resp.ok) {
-      throw new Error(`Sample failed to load (HTTP ${resp.status}).`);
-    }
-    state.currentInput = { filename, bytes: new Uint8Array(await resp.arrayBuffer()) };
-    if (state.pyReady) {
-      await runConversion();
-    }
-  } catch (err) {
-    showError(String(err.message || err));
-  }
-}
-
 async function handleFile(file) {
   if (!file) return;
   showError("");
@@ -546,15 +524,12 @@ async function runConversion() {
   try {
     const profile = el("profile-select").value || "auto";
     const { pianoPedal, humanize } = getPianoExpressionSettings();
-    const rawBpm = el("bpm-input").value.trim();
-    const bpm = rawBpm ? parseFloat(rawBpm) : null;
 
     state.pyodide.globals.set("_in_filename", state.currentInput.filename);
     state.pyodide.globals.set("_in_bytes", state.currentInput.bytes);
     state.pyodide.globals.set("_in_profile", profile);
     state.pyodide.globals.set("_in_humanize", humanize);
     state.pyodide.globals.set("_in_piano_pedal", pianoPedal);
-    state.pyodide.globals.set("_in_bpm", bpm);
 
     const outJson = await state.pyodide.runPythonAsync(`
 res = convert_bytes_for_web(
@@ -563,7 +538,7 @@ res = convert_bytes_for_web(
     profile=_in_profile,
     humanize=_in_humanize,
     piano_pedal=bool(_in_piano_pedal),
-    default_bpm=_in_bpm,
+    default_bpm=None,
 )
 json.dumps(res)
 `);
@@ -633,6 +608,8 @@ function updateUI(res) {
   el("dl-midi").disabled = false;
   el("dl-mei").disabled = false;
   el("dl-xml").disabled = false;
+  const extraExports = el("extra-exports");
+  if (extraExports) extraExports.hidden = false;
 
   const hasNotes = res.playback_events.length > 0;
   el("play-btn").disabled = !hasNotes;
@@ -838,21 +815,11 @@ function bindEvents() {
     }
   });
 
-  document.querySelectorAll(".sample-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      loadSample(btn.dataset.sample);
-    });
-  });
-
   el("profile-select").addEventListener("change", () => {
     if (state.currentInput && state.pyReady) runConversion();
   });
 
   el("piano-expressive-toggle").addEventListener("change", () => {
-    if (state.currentInput && state.pyReady) runConversion();
-  });
-
-  el("bpm-input").addEventListener("change", () => {
     if (state.currentInput && state.pyReady) runConversion();
   });
 
@@ -899,23 +866,6 @@ function bindEvents() {
   const omrCancelBtn = el("omr-cancel-btn");
   if (omrCancelBtn) {
     omrCancelBtn.addEventListener("click", cancelActiveOmr);
-  }
-
-  const omrModeSel = el("omr-mode-select");
-  if (omrModeSel) {
-    try {
-      const savedMode = localStorage.getItem("s2m_omr_mode");
-      if (savedMode === "local" || savedMode === "remote") omrModeSel.value = savedMode;
-    } catch {
-      // Ignore storage access errors
-    }
-    omrModeSel.addEventListener("change", () => {
-      try {
-        localStorage.setItem("s2m_omr_mode", getOmrMode());
-      } catch {
-        // Ignore storage access errors
-      }
-    });
   }
 }
 

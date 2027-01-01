@@ -219,35 +219,6 @@ a:hover {
   font-size: 0.85rem;
 }
 
-.sample-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.sample-btn {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--ink);
-  border-radius: 8px;
-  padding: 8px 6px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-  white-space: nowrap;
-}
-
-.sample-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--surface-subtle);
-}
-
-.sample-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .field label {
   display: block;
   font-size: 0.82rem;
@@ -373,46 +344,10 @@ a:hover {
   font-size: 0.82rem;
 }
 
-.more-options {
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
-}
-
-.more-options summary {
-  list-style: none;
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--muted);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.more-options summary::-webkit-details-marker {
-  display: none;
-}
-
-.more-options summary::after {
-  content: "+";
-  font-size: 1rem;
-  line-height: 1;
-}
-
-.more-options[open] summary::after {
-  content: "−";
-}
-
-.more-body {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .extra-exports {
   display: flex;
-  gap: 16px;
+  justify-content: center;
+  gap: 18px;
   padding-top: 2px;
 }
 
