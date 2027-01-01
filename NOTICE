@@ -1,0 +1,22 @@
+sheet2midi
+Copyright 2026 sheet2midi contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third party software and optional external runtimes (not bundled in this git repository,
+except where explicitly noted in individual source file headers):
+
+* SMT architecture (`src/sheet2midi/ingest/_smt_arch.py`):
+  Source: https://github.com/antoniorv6/SMT (MIT License, PRAIG / Antonio Rios-Vila).
+* homr (optional OMR backend and separate `models-homr-v1` release asset bundle):
+  Source: https://github.com/liebharc/homr (AGPL-3.0).
+* Verovio (optional notation renderer and browser WASM module):
+  Source: https://github.com/rism-digital/verovio (LGPL-3.0).
+* Pyodide (browser WebAssembly Python runtime loaded from CDN):
+  Source: https://github.com/pyodide/pyodide (MPL-2.0).
+* onnxruntime-web (browser WASM ONNX runtime loaded from CDN):
+  Source: https://github.com/microsoft/onnxruntime (MIT License).
+* PRAIG/smt-grandstaff (external base model weights referenced by training scripts):
+  Source: https://huggingface.co/PRAIG/smt-grandstaff (MIT License).
+* mistralai/Timestral-5M (optional external expressive curve model):
+  Source: https://github.com/mistralai/timestral (Apache License 2.0).
