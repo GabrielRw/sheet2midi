@@ -5,6 +5,7 @@
       <stop offset="100%" stop-color="#b45309"/>
     </linearGradient>
   </defs>
+  <rect x="1" y="1" width="558" height="110" rx="18" fill="#faf9f5" stroke="#e4dfd6" stroke-width="1.5"/>
   <!-- Minimalist emblem: staff lines morphing into MIDI piano-roll bars -->
   <g transform="translate(18, 16)">
     <rect x="0" y="0" width="80" height="80" rx="18" fill="#18181b"/>
