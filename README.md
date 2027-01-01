@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square"></a>
   <img alt="Python 3.9+" src="https://img.shields.io/badge/Python-3.9+-3776AB?style=flat-square&logo=python&logoColor=white">
   <img alt="Core dependencies: zero" src="https://img.shields.io/badge/Core_deps-Zero_stdlib_only-16a34a?style=flat-square">
   <img alt="Verovio MEI 5" src="https://img.shields.io/badge/Export-MIDI_%2B_MEI_5_%2B_MusicXML-d97706?style=flat-square">
@@ -184,5 +184,5 @@ PYTHONPATH=src python3 -m sheet2midi backtest --golden benchmarks/golden_fixture
 ---
 
 <p align="center">
-  Built for <a href="https://trumpetrank.com">TrumpetRank</a> and open sourced under the <a href="LICENSE">MIT License</a>.
+  Built for <a href="https://trumpetrank.com">TrumpetRank</a> and open sourced under the <a href="LICENSE">Apache License 2.0</a> (see <a href="NOTICE">NOTICE</a> for optional third party runtimes).
 </p>

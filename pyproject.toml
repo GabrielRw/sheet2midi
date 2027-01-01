@@ -7,7 +7,7 @@ name = "sheet2midi"
 version = "0.7.0"
 description = "Convert sheet music (PDF, images, MusicXML, and MXL) into expressive SMF Type 1 MIDI."
 readme = "README.md"
-license = {text = "MIT"}
+license = {text = "Apache-2.0"}
 requires-python = ">=3.9"
 dependencies = []
 
