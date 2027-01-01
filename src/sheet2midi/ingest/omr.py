@@ -94,7 +94,14 @@ class HomrBackend(OMRBackend):
                     break
             if found is not None:
                 dest = out_dir / f"page-{idx:04d}_{img.stem}{found.suffix}"
-                if found.resolve() != dest.resolve():
+                if found.suffix.lower() in (".musicxml", ".xml"):
+                    from .homr_postprocess import restore_compound_duplets_xml
+
+                    dest.write_text(
+                        restore_compound_duplets_xml(found.read_text(encoding="utf-8")),
+                        encoding="utf-8",
+                    )
+                elif found.resolve() != dest.resolve():
                     shutil.copy2(found, dest)
                 collected.append(dest)
         if not collected:

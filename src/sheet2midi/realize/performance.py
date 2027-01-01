@@ -493,8 +493,11 @@ def _realize_part(
         if pn.lyric:
             track.lyrics.append(RealizedLyric(tick=_q_to_tick(main_onset_q, ppq), text=pn.lyric))
 
-        # Apply breath gap shortening
-        if pn.breath_after:
+        # Apply caesura or breath gap shortening
+        if pn.caesura_after:
+            gap = min(main_dur_q / Fraction(2), max(profile.breath_gap_quarters * 2, Fraction(1, 4)))
+            main_dur_q = max(Fraction(1, 32), main_dur_q - gap)
+        elif pn.breath_after:
             gap = min(main_dur_q / Fraction(2), profile.breath_gap_quarters)
             main_dur_q = max(Fraction(1, 32), main_dur_q - gap)
         elif (
@@ -565,7 +568,7 @@ def _realize_part(
                         note_len = max(12, round(note_len * a_sc))
                     elif not pn.slurred_to_next:
                         note_len = max(12, round(note_len * curve_plan.articulation_scale_at(onset_q)))
-                if pn.slurred_to_next and o_idx == len(orn_events) - 1 and not pn.breath_after:
+                if pn.slurred_to_next and o_idx == len(orn_events) - 1 and not pn.breath_after and not pn.caesura_after:
                     if curve_plan is not None and curve_plan.piano_touch_v4 and profile.supports_pedal:
                         # Allow learned articulation release length to breathe even inside slurred phrases
                         note_len = max(12, note_len)
@@ -744,9 +747,10 @@ def realize_score(
     overrides = profile_overrides or {}
     rng = random.Random(seed)
 
-    # Pre unroll all parts and build play notes so shared fermatas are merged once globally
+    # Pre unroll all parts and build play notes so shared fermatas and caesuras are merged once globally
     prepared: list[tuple[Part, list[UnrolledMeasure], list, list[tuple[Fraction, Fraction]]]] = []
     raw_fermatas: list[tuple[Fraction, Fraction]] = []
+    raw_caesuras: list[tuple[Fraction, Fraction]] = []
     for part in score.parts:
         unrolled = unroll_part_measures(part.measures)
         play_notes, slur_spans = build_play_notes(part, unrolled)
@@ -754,12 +758,16 @@ def realize_score(
         for pn in play_notes:
             if "fermata" in pn.ornaments:
                 raw_fermatas.append((pn.onset, pn.onset + pn.duration))
+            if pn.caesura_after:
+                tail_len = min(pn.duration / Fraction(2), Fraction(1, 4))
+                raw_caesuras.append((pn.onset + pn.duration - tail_len, pn.onset + pn.duration))
 
     lead_unrolled = prepared[0][1]
     tempo_map = TempoMap(score, lead_unrolled, default_bpm=default_bpm)
+    merged_fermatas: list[tuple[Fraction, Fraction]] = []
     if raw_fermatas:
         raw_fermatas.sort(key=lambda sp: sp[0])
-        merged_fermatas: list[tuple[Fraction, Fraction]] = [raw_fermatas[0]]
+        merged_fermatas = [raw_fermatas[0]]
         for s_q, e_q in raw_fermatas[1:]:
             prev_s, prev_e = merged_fermatas[-1]
             if s_q <= prev_e + Fraction(1, 32):
@@ -768,6 +776,9 @@ def realize_score(
                 merged_fermatas.append((s_q, e_q))
         for s_q, e_q in merged_fermatas:
             tempo_map.apply_fermata(s_q, e_q, ratio=0.48)
+    for ts_q, te_q in raw_caesuras:
+        if all(te_q <= fs_q or ts_q >= fe_q for fs_q, fe_q in merged_fermatas):
+            tempo_map.apply_fermata(ts_q, te_q, ratio=0.38)
 
     time_sigs, key_sigs = _collect_meta_events(lead_unrolled, ppq)
 

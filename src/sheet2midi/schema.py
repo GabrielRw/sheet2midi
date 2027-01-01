@@ -182,6 +182,8 @@ class NoteEvent:
     ornaments: list[str] = field(default_factory=list)
     graces: list[GraceNote] = field(default_factory=list)
     breath_after: bool = False
+    caesura_after: bool = False
+    tuplet: tuple[int, int] | None = None
     explicit_accidental: bool = False
     lyric: str | None = None
 
@@ -210,6 +212,10 @@ class NoteEvent:
             d["graces"] = [g.to_dict() for g in self.graces]
         if self.breath_after:
             d["breath_after"] = True
+        if self.caesura_after:
+            d["caesura_after"] = True
+        if self.tuplet is not None:
+            d["tuplet"] = [self.tuplet[0], self.tuplet[1]]
         if self.explicit_accidental:
             d["explicit_accidental"] = True
         if self.lyric is not None:
@@ -218,6 +224,10 @@ class NoteEvent:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> NoteEvent:
+        raw_tuplet = data.get("tuplet")
+        tuplet: tuple[int, int] | None = None
+        if isinstance(raw_tuplet, (list, tuple)) and len(raw_tuplet) == 2:
+            tuplet = (int(raw_tuplet[0]), int(raw_tuplet[1]))
         return cls(
             id=str(data["id"]),
             voice=str(data.get("voice", "1")),
@@ -231,6 +241,8 @@ class NoteEvent:
             ornaments=[str(o) for o in data.get("ornaments", [])],
             graces=[GraceNote.from_dict(g) for g in data.get("graces", [])],
             breath_after=bool(data.get("breath_after", False)),
+            caesura_after=bool(data.get("caesura_after", False)),
+            tuplet=tuplet,
             explicit_accidental=bool(data.get("explicit_accidental", False)),
             lyric=data.get("lyric"),
         )

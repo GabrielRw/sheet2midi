@@ -554,6 +554,82 @@ json.dumps(res)
   }
 }
 
+function parseFractionValue(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return NaN;
+  if (s.includes("/")) {
+    const [n, d] = s.split("/").map(Number);
+    return d ? n / d : NaN;
+  }
+  return Number(s);
+}
+
+function formatBeatDelta(absDiff) {
+  const eps = 1e-3;
+  const named = [
+    [0.25, "1 sixteenth note"],
+    [0.5, "1 eighth note"],
+    [0.75, "3 sixteenth notes"],
+    [1.0, "1 quarter note"],
+    [1.5, "3 eighth notes"],
+    [2.0, "2 beats"],
+  ];
+  for (const [val, label] of named) {
+    if (Math.abs(absDiff - val) < eps) return label;
+  }
+  const rounded = Number(absDiff.toFixed(2));
+  return `${rounded} beat${rounded === 1 ? "" : "s"}`;
+}
+
+function formatDiagNumber(val) {
+  const rounded = Number(val.toFixed(2));
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+function formatDiagIssue(issue) {
+  const loc = String(issue.location || "");
+  const mMatch = loc.match(/:m(\d+)/);
+  const barLabel = mMatch ? `Bar ${mMatch[1]}` : loc;
+  const code = String(issue.code || "Issue");
+  const msg = String(issue.message || "");
+
+  if (code === "BEAT_SUM") {
+    const vMatch = msg.match(/voice\s+(\d+)/i);
+    const sMatch = msg.match(/spans\s+([\d/]+)\s+quarters\s+\(sum=[\d/]+,\s*expected\s+([\d/]+)\)/i);
+    if (sMatch) {
+      const actual = parseFractionValue(sMatch[1]);
+      const expected = parseFractionValue(sMatch[2]);
+      if (Number.isFinite(actual) && Number.isFinite(expected)) {
+        const diff = actual - expected;
+        const dir = diff < 0 ? "short" : "too long";
+        const deltaLabel = formatBeatDelta(Math.abs(diff));
+        const voiceNote = vMatch && vMatch[1] !== "1" ? ` (voice ${vMatch[1]})` : "";
+        return {
+          label: "Rhythm",
+          text: `${barLabel} is ${dir} by ${deltaLabel} (read ${formatDiagNumber(actual)} beats, expected ${formatDiagNumber(expected)})${voiceNote}.`,
+        };
+      }
+    }
+  }
+
+  const labelMap = {
+    PARTIAL_FINAL_BAR: "Ending",
+    RANGE: "Range",
+    LARGE_LEAP: "Leap",
+    OCTAVE_OUTLIER: "Octave",
+    TIE_ORPHAN_STOP: "Tie",
+    TIE_DANGLING_START: "Tie",
+    SLUR_ORDER: "Slur",
+    SLUR_ANCHOR: "Slur",
+    DOUBLE_ACC: "Accidental",
+    BREATH_MID_TIE: "Breath",
+  };
+  return {
+    label: labelMap[code] || code,
+    text: barLabel ? `${barLabel}: ${msg}` : msg,
+  };
+}
+
 function updateUI(res) {
   el("score-title").textContent = res.title || res.filename;
   const barsLabel = res.measure_count === 1 ? "bar" : "bars";
@@ -585,19 +661,36 @@ function updateUI(res) {
   if (totalIssues === 0) {
     const li = document.createElement("li");
     li.className = "diag-item diag-ok";
-    li.innerHTML = '<span class="diag-code">OK</span><span>All bar lengths, ties, and ranges look clean.</span>';
+    const cSpan = document.createElement("span");
+    cSpan.className = "diag-code";
+    cSpan.textContent = "OK";
+    const tSpan = document.createElement("span");
+    tSpan.textContent = "All bar lengths, ties, and ranges look clean.";
+    li.append(cSpan, tSpan);
     list.appendChild(li);
   } else {
     for (const issue of res.validation.errors) {
+      const fmt = formatDiagIssue(issue);
       const li = document.createElement("li");
       li.className = "diag-item diag-error";
-      li.innerHTML = `<span class="diag-code">${issue.code}</span><span>${issue.location}: ${issue.message}</span>`;
+      const cSpan = document.createElement("span");
+      cSpan.className = "diag-code";
+      cSpan.textContent = fmt.label;
+      const tSpan = document.createElement("span");
+      tSpan.textContent = fmt.text;
+      li.append(cSpan, tSpan);
       list.appendChild(li);
     }
     for (const issue of res.validation.warnings) {
+      const fmt = formatDiagIssue(issue);
       const li = document.createElement("li");
       li.className = "diag-item diag-warn";
-      li.innerHTML = `<span class="diag-code">${issue.code}</span><span>${issue.location}: ${issue.message}</span>`;
+      const cSpan = document.createElement("span");
+      cSpan.className = "diag-code";
+      cSpan.textContent = fmt.label;
+      const tSpan = document.createElement("span");
+      tSpan.textContent = fmt.text;
+      li.append(cSpan, tSpan);
       list.appendChild(li);
     }
   }

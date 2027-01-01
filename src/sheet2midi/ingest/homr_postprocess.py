@@ -1,0 +1,383 @@
+"""Post processing helpers for homr OMR: caesura detection and compound duplet restoration."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+from typing import Any
+from xml.etree import ElementTree as ET
+
+
+def detect_caesuras_in_staff(gray_strip: Any, top_y: float, spacing: float) -> list[float]:
+    """Detect double diagonal slash caesuras ('//') crossing the top staff line via sheared Radon profiles."""
+    import cv2
+    import numpy as np
+
+    gray = gray_strip
+    if gray is None or gray.size == 0 or spacing < 4.0:
+        return []
+    if gray.ndim == 3:
+        gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY)
+
+    h, w = gray.shape[:2]
+    sp = float(spacing)
+    by0 = max(0, int(round(top_y - 1.3 * sp)))
+    by1 = min(h, int(round(top_y + 1.3 * sp)))
+    band = gray[by0:by1, :]
+    if band.shape[0] < 12 or band.shape[1] < max(30, int(round(4.0 * sp))):
+        return []
+
+    _, dark = cv2.threshold(band, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    hk = cv2.getStructuringElement(cv2.MORPH_RECT, (max(16, int(round(sp * 2.5))), 1))
+    non_h = cv2.subtract(dark, cv2.morphologyEx(dark, cv2.MORPH_OPEN, hk))
+    vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(10, int(round(sp * 1.25)))))
+    non_hv = cv2.subtract(non_h, cv2.morphologyEx(non_h, cv2.MORPH_OPEN, vk))
+
+    bh, bw = non_hv.shape
+    rel_top = float(top_y) - by0
+    ys = np.arange(bh)
+    gap_half = max(1.5, 0.14 * sp)
+    above_rows = (ys >= rel_top - 0.72 * sp) & (ys <= rel_top - gap_half)
+    below_rows = (ys >= rel_top + gap_half) & (ys <= rel_top + 0.85 * sp)
+    valid_rows = above_rows | below_rows
+    if int(above_rows.sum()) < 3 or int(below_rows.sum()) < 3:
+        return []
+
+    _, full_dark = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    full_non_h = cv2.subtract(full_dark, cv2.morphologyEx(full_dark, cv2.MORPH_OPEN, hk))
+
+    k_sm = np.ones((1, 3), dtype=np.float32)
+    x_min = int(2.5 * sp)
+    x_max = bw - int(sp)
+    if x_max <= x_min:
+        return []
+
+    cands: list[tuple[float, float]] = []
+    for slope in (0.55, 0.65, 0.75):
+        sheared = np.zeros_like(non_hv)
+        for y in range(bh):
+            if not valid_rows[y]:
+                continue
+            shift = int(round((y - rel_top) * slope))
+            if shift > 0:
+                if shift < bw:
+                    sheared[y, shift:] = non_hv[y, :-shift]
+            elif shift < 0:
+                if -shift < bw:
+                    sheared[y, :shift] = non_hv[y, -shift:]
+            else:
+                sheared[y, :] = non_hv[y, :]
+
+        sm = cv2.filter2D((sheared > 0).astype(np.float32), -1, k_sm)
+        ca = (sm[above_rows, :] > 0.5).mean(axis=0)
+        cb = (sm[below_rows, :] > 0.5).mean(axis=0)
+        prof = np.minimum(ca, cb)
+        raw_col = (sh_valid := (sheared[valid_rows, :] > 0)).mean(axis=0)
+
+        peaks: list[tuple[int, float, float]] = []
+        x = x_min
+        while x < x_max:
+            if raw_col[x] >= 0.45:
+                x0 = x
+                while x < x_max and raw_col[x] >= 0.35:
+                    x += 1
+                if (x - x0) <= 0.45 * sp:
+                    pk_x = x0 + int(np.argmax(raw_col[x0:x]))
+                    pk_raw = float(raw_col[pk_x])
+                    pk_prof = float(np.max(prof[x0:x]))
+                    if pk_raw >= 0.55 and pk_prof >= 0.55:
+                        peaks.append((pk_x, pk_raw, pk_prof))
+            else:
+                x += 1
+
+        for i in range(len(peaks)):
+            x1, r1, p1 = peaks[i]
+            for j in range(i + 1, len(peaks)):
+                x2, r2, p2 = peaks[j]
+                dx = x2 - x1
+                if dx > 0.90 * sp:
+                    break
+                if dx < 0.30 * sp:
+                    continue
+                if max(r1, r2) < 0.68 or min(r1, r2) < 0.55 or min(p1, p2) < 0.55:
+                    continue
+                valley = float(np.min(raw_col[x1 + 1 : x2])) if x2 > x1 + 1 else 1.0
+                if valley > 0.08:
+                    continue
+                l_lo = max(0, x1 - int(round(0.55 * sp)))
+                l_hi = max(l_lo + 1, x1 - int(round(0.22 * sp)))
+                r_lo = min(bw - 1, x2 + int(round(0.22 * sp)))
+                r_hi = min(bw, max(r_lo + 1, x2 + int(round(0.55 * sp))))
+                l_ink = float(sh_valid[:, l_lo:l_hi].mean())
+                r_ink = float(sh_valid[:, r_lo:r_hi].mean())
+                if l_ink > 0.12 or r_ink > 0.12:
+                    continue
+
+                cx = 0.5 * (x1 + x2)
+                ax0 = max(0, int(round(cx - 0.45 * sp)))
+                ax1 = min(w, max(ax0 + 1, int(round(cx + 0.45 * sp))))
+                above_top_y0 = max(0, int(round(top_y - 1.6 * sp)))
+                above_top_y1 = max(above_top_y0 + 1, int(round(top_y - 0.85 * sp)))
+                if float((full_non_h[above_top_y0:above_top_y1, ax0:ax1] > 0).mean()) > 0.18:
+                    continue
+
+                mid_y0 = min(h - 1, int(round(top_y + 1.25 * sp)))
+                mid_y1 = min(h, max(mid_y0 + 1, int(round(top_y + 3.8 * sp))))
+                if float((full_non_h[mid_y0:mid_y1, ax0:ax1] > 0).mean()) > 0.25:
+                    continue
+
+                score = min(r1, r2) + 0.5 * max(r1, r2) + 0.3 * min(p1, p2) - valley - l_ink - r_ink
+                cands.append((score, cx))
+
+    cands.sort(key=lambda item: item[0], reverse=True)
+    kept: list[float] = []
+    for _score, cx in cands:
+        if all(abs(cx - prev) > 1.5 * sp for prev in kept):
+            kept.append(cx)
+    return sorted(kept)
+
+
+def attach_caesuras_to_symbols(staff_image: Any, symbols: list[Any], transformed_staff: Any) -> int:
+    """Detect caesuras in a dewarped staff image and attach 'caesura' to each preceding note symbol."""
+    import cv2
+    from homr import number_recognition as nr
+
+    if staff_image is None or not symbols or transformed_staff is None:
+        return 0
+    gray = staff_image if staff_image.ndim == 2 else cv2.cvtColor(staff_image, cv2.COLOR_BGR2GRAY)
+    lines = nr.staff_lines(transformed_staff, gray.shape[0])
+    if lines is None:
+        return 0
+
+    caesura_xs = detect_caesuras_in_staff(gray, float(lines.top), float(lines.unit))
+    if not caesura_xs:
+        return 0
+
+    sp = float(lines.unit)
+    bar_xs: list[float] = []
+    note_items: list[tuple[float, Any]] = []
+    for sym in symbols:
+        sx = nr._symbol_x(sym)
+        if sx is None:
+            continue
+        rhythm = getattr(sym, "rhythm", "") or ""
+        if "barline" in rhythm:
+            bar_xs.append(float(sx))
+        elif rhythm.startswith("note"):
+            note_items.append((float(sx), sym))
+
+    attached = 0
+    for cx in caesura_xs:
+        best: tuple[float, Any] | None = None
+        for sx, sym in note_items:
+            if sx >= cx or (cx - sx) > 8.0 * sp:
+                continue
+            if any(sx < bx < cx for bx in bar_xs):
+                continue
+            if best is None or sx > best[0]:
+                best = (sx, sym)
+        if best is None:
+            continue
+        target = best[1]
+        raw_art = str(getattr(target, "articulation", "") or "")
+        tokens = [t for t in raw_art.split("_") if t and t not in (".", "nonote")]
+        if "caesura" not in tokens:
+            tokens.append("caesura")
+            target.articulation = "_".join(sorted(tokens))
+            attached += 1
+    return attached
+
+
+def _append_tuplet_notation(note_el: ET.Element, kind: str) -> None:
+    nots = note_el.find("notations")
+    if nots is None:
+        nots = ET.SubElement(note_el, "notations")
+    attrs = {"type": kind}
+    if kind == "start":
+        attrs["bracket"] = "yes"
+    ET.SubElement(nots, "tuplet", attrs)
+
+
+def _solve_compound_duplets(
+    evs: list[tuple[ET.Element, Fraction, bool, str | None]],
+    sub_q: Fraction,
+    beat_q: Fraction,
+    n_beats: int,
+    k_need: int,
+) -> list[int] | None:
+    n = len(evs)
+    memo: dict[tuple[int, int, int], list[int] | None] = {}
+
+    def solve(idx: int, b_done: int, d_used: int) -> list[int] | None:
+        key = (idx, b_done, d_used)
+        if key in memo:
+            return memo[key]
+        if b_done == n_beats:
+            res: list[int] | None = [] if (idx == n and d_used == k_need) else None
+            memo[key] = res
+            return res
+        if idx >= n or d_used > k_need:
+            memo[key] = None
+            return None
+
+        acc = Fraction(0)
+        rem_q = (n_beats - b_done) * beat_q
+        for j in range(idx, n):
+            acc += evs[j][1]
+            if acc > rem_q:
+                break
+            if acc % beat_q == 0:
+                m_beats = int(acc // beat_q)
+                sub = solve(j + 1, b_done + m_beats, d_used)
+                if sub is not None:
+                    memo[key] = sub
+                    return sub
+
+        if d_used < k_need and idx + 1 < n and evs[idx][1] == sub_q and evs[idx + 1][1] == sub_q:
+            _, _, r0, b0 = evs[idx]
+            _, _, r1, b1 = evs[idx + 1]
+            clean_beam_pair = b0 == "begin" and b1 == "end"
+            rest_pair = (r0 or r1) and b0 not in ("continue", "end") and b1 not in ("begin", "continue")
+            if clean_beam_pair or rest_pair:
+                sub = solve(idx + 2, b_done + 1, d_used + 1)
+                if sub is not None:
+                    ans = [idx] + sub
+                    memo[key] = ans
+                    return ans
+
+        memo[key] = None
+        return None
+
+    return solve(0, 0, 0)
+
+
+def _strip_ns_tag(tag: str) -> str:
+    return tag.split("}", 1)[1] if "}" in tag else tag
+
+
+def restore_compound_duplets_xml(xml_str: str) -> str:
+    """Restore unmarked duplet (2:3) pairs in compound meters (6/8, 9/8, 12/8, etc.) inside MusicXML."""
+    root = ET.fromstring(xml_str)
+    any_changed = False
+
+    for part_el in root.iter():
+        if _strip_ns_tag(part_el.tag) != "part":
+            continue
+        cur_num, cur_den, cur_div = 4, 4, 1
+        part_pairs: list[tuple[ET.Element, ET.Element]] = []
+        part_all_note_groups: dict[int, list[ET.Element]] = {}
+
+        for m_el in list(part_el):
+            if _strip_ns_tag(m_el.tag) != "measure":
+                continue
+            attr = next((c for c in list(m_el) if _strip_ns_tag(c.tag) == "attributes"), None)
+            if attr is not None:
+                div_el = next((c for c in list(attr) if _strip_ns_tag(c.tag) == "divisions"), None)
+                if div_el is not None and (div_el.text or "").strip().isdigit():
+                    cur_div = max(1, int((div_el.text or "1").strip()))
+                t_el = next((c for c in list(attr) if _strip_ns_tag(c.tag) == "time"), None)
+                if t_el is not None:
+                    b_el = next((c for c in list(t_el) if _strip_ns_tag(c.tag) == "beats"), None)
+                    bt_el = next((c for c in list(t_el) if _strip_ns_tag(c.tag) == "beat-type"), None)
+                    if b_el is not None and bt_el is not None:
+                        try:
+                            cur_num = int((b_el.text or "4").strip())
+                            cur_den = int((bt_el.text or "4").strip())
+                        except ValueError:
+                            pass
+
+            if not (cur_num in (6, 9, 12) and cur_den in (4, 8, 16)):
+                continue
+
+            by_voice: dict[str, list[tuple[ET.Element, Fraction, bool, str | None]]] = {}
+            prev_main: ET.Element | None = None
+            for ch in list(m_el):
+                if _strip_ns_tag(ch.tag) != "note":
+                    continue
+                if any(_strip_ns_tag(sc.tag) == "grace" for sc in ch):
+                    continue
+                if any(_strip_ns_tag(sc.tag) == "chord" for sc in ch):
+                    if prev_main is not None:
+                        part_all_note_groups.setdefault(id(prev_main), []).append(ch)
+                    continue
+                prev_main = ch
+                if any(_strip_ns_tag(sc.tag) == "time-modification" for sc in ch):
+                    continue
+                dur_el = next((c for c in list(ch) if _strip_ns_tag(c.tag) == "duration"), None)
+                if dur_el is None:
+                    continue
+                try:
+                    dur_ticks = int((dur_el.text or "0").strip())
+                except ValueError:
+                    continue
+                dur_q = Fraction(dur_ticks, cur_div)
+                v_el = next((c for c in list(ch) if _strip_ns_tag(c.tag) == "voice"), None)
+                voice = (v_el.text or "1").strip() if v_el is not None else "1"
+                is_rest = any(_strip_ns_tag(sc.tag) == "rest" for sc in ch)
+                beam1: str | None = None
+                for sc in ch:
+                    if _strip_ns_tag(sc.tag) == "beam" and sc.get("number", "1") == "1":
+                        beam1 = (sc.text or "").strip()
+                        break
+                by_voice.setdefault(voice, []).append((ch, dur_q, is_rest, beam1))
+
+            expected_q = Fraction(cur_num * 4, cur_den)
+            sub_q = Fraction(4, cur_den)
+            beat_q = 3 * sub_q
+            n_beats = cur_num // 3
+
+            for evs in by_voice.values():
+                tot = sum((d for _, d, _, _ in evs), Fraction(0))
+                deficit = expected_q - tot
+                if deficit <= 0 or deficit % sub_q != 0:
+                    continue
+                k_need = int(deficit // sub_q)
+                sol = _solve_compound_duplets(evs, sub_q, beat_q, n_beats, k_need)
+                if not sol:
+                    continue
+                for start_idx in sol:
+                    part_pairs.append((evs[start_idx][0], evs[start_idx + 1][0]))
+
+        if not part_pairs:
+            continue
+
+        any_changed = True
+        need_double = False
+        for first_el, second_el in part_pairs:
+            for el in (first_el, second_el):
+                d_el = next((c for c in list(el) if _strip_ns_tag(c.tag) == "duration"), None)
+                if d_el is not None and (int((d_el.text or "0").strip()) * 3) % 2 != 0:
+                    need_double = True
+                    break
+            if need_double:
+                break
+
+        if need_double:
+            for el in part_el.iter():
+                tag = _strip_ns_tag(el.tag)
+                if tag in ("divisions", "duration") and (el.text or "").strip().isdigit():
+                    el.text = str(int((el.text or "0").strip()) * 2)
+
+        for first_el, second_el in part_pairs:
+            for el, tup_kind in ((first_el, "start"), (second_el, "stop")):
+                targets = [el] + part_all_note_groups.get(id(el), [])
+                for t_el in targets:
+                    d_el = next((c for c in list(t_el) if _strip_ns_tag(c.tag) == "duration"), None)
+                    if d_el is not None and (d_el.text or "").strip().isdigit():
+                        old_ticks = int((d_el.text or "0").strip())
+                        d_el.text = str((old_ticks * 3) // 2)
+                    if not any(_strip_ns_tag(sc.tag) == "time-modification" for sc in t_el):
+                        tm = ET.Element("time-modification")
+                        ET.SubElement(tm, "actual-notes").text = "2"
+                        ET.SubElement(tm, "normal-notes").text = "3"
+                        # Insert right after <type> if present, else append
+                        insert_at = len(list(t_el))
+                        for c_i, child in enumerate(list(t_el)):
+                            if _strip_ns_tag(child.tag) == "type":
+                                insert_at = c_i + 1
+                                break
+                        t_el.insert(insert_at, tm)
+                _append_tuplet_notation(el, tup_kind)
+
+    if not any_changed:
+        return xml_str
+    return ET.tostring(root, encoding="unicode", xml_declaration=True)
