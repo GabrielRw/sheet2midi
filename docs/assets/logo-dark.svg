@@ -5,6 +5,7 @@
       <stop offset="100%" stop-color="#f59e0b"/>
     </linearGradient>
   </defs>
+  <rect x="1" y="1" width="558" height="110" rx="18" fill="#18181b" stroke="#27272a" stroke-width="1.5"/>
   <g transform="translate(18, 16)">
     <rect x="0" y="0" width="80" height="80" rx="18" fill="#27272a" stroke="#3f3f46" stroke-width="1.5"/>
     <g stroke="#71717a" stroke-width="1.6">
