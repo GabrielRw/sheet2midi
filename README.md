@@ -39,10 +39,12 @@
 
 ### Try It Live in Your Browser
 
-Open **[sheet2midi Studio on GitHub Pages](https://gabrielrw.github.io/sheet2midi/)** to convert MusicXML (`.musicxml`, `.xml`), compressed MXL (`.mxl`), and ScoreIR JSON (`.json`) into expressive SMF Type 1 MIDI with zero server uploads. The studio runs `sheet2midi` directly in WebAssembly via Pyodide, previews engraved sheet music using Verovio WASM, and plays back notes with a built in WebAudio synthesizer (including `CC64` sustain pedal handling). PDF and image scan OMR remain available via the local CLI (`pip install "sheet2midi[omr,pdf]"`).
+Open **[sheet2midi Studio on GitHub Pages](https://gabrielrw.github.io/sheet2midi/)** to convert PDFs, photos, MusicXML (`.musicxml`, `.xml`), compressed MXL (`.mxl`), and ScoreIR JSON (`.json`) into expressive SMF Type 1 MIDI 100% locally in your browser with zero uploads and zero server cost. The studio runs `sheet2midi` and full `homr` neural OMR directly in WebAssembly via Pyodide, `onnxruntime-web`, and `pdf.js` (107.5 MB models download once with a progress bar and cache locally for future scans), previews engraved sheet music using Verovio WASM, and plays back notes with a built in WebAudio synthesizer.
 
 ### 📰 What's new
 
+* **v0.7.0** · Added **100% browser `homr` OMR** on GitHub Pages via Pyodide, `onnxruntime-web` WASM SIMD, and `pdf.js` (one time 107.5 MB cached download with live MB progress bar), minimal 3 card Studio UI, piano humanize and syncopated `CC64` lag auto pedal toggle, **caesura (`//`) detection and pause playback**, **compound meter duplet (`2:3`) restoration**, partial secondary cue voice tolerance, and plain English rhythm diagnostics.
+* **v0.6.0** · Added local single staff SMT OMR backend (`--backend smt`), instrumented `homr` confidence extraction, structured `experiments/` registry, and automated CI and tag driven release workflows.
 * **v0.5.0** · Added **Verovio ready MEI 5 export** (`sheet2midi export-mei`) with stable `xml:id` note and measure anchors, `tstamp` breath marks placed cleanly after notes, slurs, dynamics, articulations, and fermatas. Fixed `HomrBackend.recognize_pages()` to collect `.musicxml` outputs written beside rendered PNGs and merge multi page PDFs into a single continuous `ScoreIR`, added `onnxruntime>=1.18` to the `[omr]` extra, and fixed dotted duration and `<breath-mark>` round tripping in `export-xml`.
 * **v0.4.5** · Unified syncopated `CC64` piano pedaling across baseline and Timestral realization, plus grand staff dynamic inheritance and Bach BWV 846 / Satie Gymnopédie No. 1 fixtures.
 * **v0.4.2** · Added `mistralai/Timestral-5M` residual expressive curves (quantile sampling, tempo rubato, `CC11` bloom, and phrase breaths) with rolling window crossfade.

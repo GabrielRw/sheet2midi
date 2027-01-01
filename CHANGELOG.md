@@ -2,6 +2,23 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.7.0 (2027-01-01)
+
+### Added
+
+* 100% browser sheet music web app on GitHub Pages (`https://gabrielrw.github.io/sheet2midi/`) running full `homr` neural OMR locally via Pyodide, `onnxruntime-web` WASM SIMD, and `pdf.js` at zero server cost, with a live MB progress bar and persistent Cache API storage (`sheet2midi-homr-onnx-v1`) for offline reuse after one 107.5 MB download.
+* Minimal 3 card Studio UI with Verovio engraved sheet preview, WebAudio playback, and MIDI, MEI 5, and MusicXML export.
+* Piano focused humanize touch and harmony aware syncopated lag `CC64` sustain pedaling (`piano_pedal`) in both CLI and Studio UI.
+* End to end caesura (`//`) support across `ScoreIR`, MusicXML, Verovio MEI 5 (`<caesura>`), MIDI pause realization, and an OpenCV sheared parallel slash detector inside `homr_browser.py`.
+* Compound meter duplet (`2:3`) restoration for `6/8`, `9/8`, and `12/8` measures in `homr_postprocess.py`, plus Verovio MEI `<tuplet num="2" numbase="3">` rendering.
+* Async OMR job queue with progress callbacks (`space/app.py`), `scripts/export_homr_web_bundle.py`, and SegNet staff cropping for `smt_omr.py`.
+
+### Fixed
+
+* Allowed partial secondary cue voices (`voice != "1"`) in `validator.py` when voice 1 fills the bar, eliminating false `BEAT_SUM` errors while continuing to flag overflowing secondary voices.
+* Added plain English rhythm diagnostics in the web UI (`formatDiagIssue`) and safe `textContent` rendering.
+* Preserved the uploaded filename stem as the score title when `homr` omits `<work-title>` on scanned sheets.
+
 ## 0.6.0 (2026-12-31)
 
 ### Added
