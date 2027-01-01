@@ -47,12 +47,6 @@
           <progress id="omr-progress-bar" class="omr-progress-bar" max="100" value="0"></progress>
         </div>
 
-        <div class="sample-row" role="group" aria-label="Sample scores">
-          <button type="button" class="sample-btn" data-sample="solo_trumpet_expressive.json">Trumpet</button>
-          <button type="button" class="sample-btn" data-sample="bach_prelude_c_bwv846.json">Bach Piano</button>
-          <button type="button" class="sample-btn" data-sample="satie_gymnopedie_1.json">Satie Piano</button>
-        </div>
-
         <div class="field">
           <label for="profile-select">Instrument</label>
           <select id="profile-select" disabled>
@@ -71,30 +65,12 @@
           Download MIDI
         </button>
 
+        <div id="extra-exports" class="extra-exports" hidden>
+          <button id="dl-xml" type="button" class="btn-link" disabled>Export MusicXML</button>
+          <button id="dl-mei" type="button" class="btn-link" disabled>Export MEI</button>
+        </div>
+
         <p id="error-banner" class="error-banner" hidden role="alert"></p>
-
-        <details class="more-options">
-          <summary>More options</summary>
-          <div class="more-body">
-            <div class="field">
-              <label for="bpm-input">Tempo override (BPM)</label>
-              <input id="bpm-input" type="number" min="20" max="320" step="1" placeholder="Use score tempo" />
-            </div>
-
-            <div class="field">
-              <label for="omr-mode-select">PDF and photo scan mode</label>
-              <select id="omr-mode-select">
-                <option value="remote">Cloud (Multi staff and scans)</option>
-                <option value="local">In browser (Private single staff Beta)</option>
-              </select>
-            </div>
-
-            <div class="extra-exports">
-              <button id="dl-xml" type="button" class="btn-link" disabled>Export MusicXML</button>
-              <button id="dl-mei" type="button" class="btn-link" disabled>Export MEI</button>
-            </div>
-          </div>
-        </details>
       </div>
     </section>
 
@@ -103,7 +79,7 @@
         <div class="score-title-row">
           <div>
             <h2 id="score-title">No score loaded</h2>
-            <p id="score-subtitle" class="muted">Choose a sample or drop a file to start.</p>
+            <p id="score-subtitle" class="muted">Drop a file on the left to start.</p>
           </div>
           <button id="validation-badge" type="button" class="status-pill status-idle badge-btn" hidden>Valid</button>
         </div>
