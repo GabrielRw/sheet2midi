@@ -1,0 +1,244 @@
+"""Tests for caesura detection/realization, compound duplet restoration, and MEI export."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from fractions import Fraction
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from sheet2midi.ingest.homr_postprocess import (
+    detect_caesuras_in_staff,
+    restore_compound_duplets_xml,
+)
+from sheet2midi.ingest.musicxml import load_musicxml
+from sheet2midi.realize.performance import realize_score
+from sheet2midi.schema import (
+    KeySignature,
+    Measure,
+    NoteEvent,
+    Part,
+    Pitch,
+    ScoreIR,
+    TimeSignature,
+)
+from sheet2midi.verify.audit_render import export_mei, export_musicxml
+from sheet2midi.verify.validator import validate_score
+
+
+def _make_12_8_measure_xml(notes_xml: str, divisions: int = 2) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<score-partwise version="4.0">'
+        '<part-list><score-part id="P1"><part-name>Trumpet</part-name></score-part></part-list>'
+        '<part id="P1">'
+        '<measure number="1">'
+        f'<attributes><divisions>{divisions}</divisions>'
+        '<time><beats>12</beats><beat-type>8</beat-type></time>'
+        '<clef><sign>G</sign><line>2</line></clef></attributes>'
+        f"{notes_xml}"
+        "</measure>"
+        "</part>"
+        "</score-partwise>"
+    )
+
+
+def _note(step: str, octave: int, dur: int, typ: str, beam: str | None = None, voice: str = "1") -> str:
+    beam_xml = f'<beam number="1">{beam}</beam>' if beam else ""
+    return (
+        f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+        f"<duration>{dur}</duration><voice>{voice}</voice><type>{typ}</type>{beam_xml}</note>"
+    )
+
+
+def _rest(dur: int, typ: str, voice: str = "1") -> str:
+    return f"<note><rest /><duration>{dur}</duration><voice>{voice}</voice><type>{typ}</type></note>"
+
+
+class TestHomrPostprocess(unittest.TestCase):
+    def test_restore_three_beamed_duplets_in_12_8(self) -> None:
+        # m24 shape: 3 beamed eighth pairs (3 * 1.0q) + 3 plain eighths (1.5q) = 4.5q, expected 6q
+        notes = (
+            _note("E", 4, 1, "eighth", "begin")
+            + _note("D", 4, 1, "eighth", "end")
+            + _note("F", 4, 1, "eighth", "begin")
+            + _note("A", 4, 1, "eighth", "end")
+            + _note("G", 4, 1, "eighth", "begin")
+            + _note("B", 4, 1, "eighth", "end")
+            + _note("C", 5, 1, "eighth", "begin")
+            + _note("D", 5, 1, "eighth", "continue")
+            + _note("E", 5, 1, "eighth", "end")
+        )
+        xml_in = _make_12_8_measure_xml(notes, divisions=2)
+        xml_out = restore_compound_duplets_xml(xml_in)
+
+        root = ET.fromstring(xml_out)
+        tms = root.findall(".//time-modification")
+        self.assertEqual(len(tms), 6)
+        self.assertTrue(all(tm.findtext("actual-notes") == "2" and tm.findtext("normal-notes") == "3" for tm in tms))
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "duplets.musicxml"
+            p.write_text(xml_out, encoding="utf-8")
+            score = load_musicxml(p)
+            report = validate_score(score)
+            self.assertEqual(report.errors, [])
+            self.assertEqual(sum(ev.duration for ev in score.parts[0].measures[0].events), Fraction(6))
+            mei_path = export_mei(score, Path(td) / "duplets.mei")
+            mei_text = mei_path.read_text(encoding="utf-8")
+            self.assertEqual(mei_text.count('num="2" numbase="3"'), 3)
+
+    def test_restore_rest_duplet_pair_in_12_8(self) -> None:
+        # m29 shape: dotted half (3q) + quarter (1q) + rest8 (0.5q) + note8 (0.5q) + rest8 (0.5q)? Wait:
+        # dotted half (3q) + dotted quarter (1.5q) + [rest8 + note8] duplet (1.0q -> 1.5q) = 5.5q -> 6q
+        notes = (
+            _note("F", 5, 6, "half")
+            + _note("E", 5, 3, "quarter")
+            + _rest(1, "eighth")
+            + _note("D", 5, 1, "eighth")
+        )
+        xml_in = _make_12_8_measure_xml(notes, divisions=2)
+        xml_out = restore_compound_duplets_xml(xml_in)
+        root = ET.fromstring(xml_out)
+        tms = root.findall(".//time-modification")
+        self.assertEqual(len(tms), 2)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "rest_duplet.musicxml"
+            p.write_text(xml_out, encoding="utf-8")
+            score = load_musicxml(p)
+            self.assertEqual(validate_score(score).errors, [])
+            self.assertEqual(sum(ev.duration for ev in score.parts[0].measures[0].events), Fraction(6))
+
+    def test_does_not_alter_non_duplet_or_valid_12_8(self) -> None:
+        # Missing dot (5.5q) with only 3-note beams should stay untouched
+        notes_bad = (
+            _note("C", 5, 1, "eighth", "begin")
+            + _note("D", 5, 1, "eighth", "continue")
+            + _note("E", 5, 1, "eighth", "end")
+            + _note("F", 5, 1, "eighth", "begin")
+            + _note("G", 5, 1, "eighth", "continue")
+            + _note("A", 5, 1, "eighth", "end")
+            + _note("G", 5, 1, "eighth", "begin")
+            + _note("F", 5, 1, "eighth", "continue")
+            + _note("E", 5, 1, "eighth", "end")
+            + _note("D", 5, 2, "quarter")
+        )
+        xml_bad = _make_12_8_measure_xml(notes_bad, divisions=2)
+        self.assertEqual(restore_compound_duplets_xml(xml_bad), xml_bad)
+
+        # Valid 12/8 measure (6q) should stay untouched
+        notes_ok = (
+            _note("C", 5, 3, "quarter")
+            + _note("D", 5, 3, "quarter")
+            + _note("E", 5, 3, "quarter")
+            + _note("F", 5, 3, "quarter")
+        )
+        xml_ok = _make_12_8_measure_xml(notes_ok, divisions=2)
+        self.assertEqual(restore_compound_duplets_xml(xml_ok), xml_ok)
+
+    def test_detect_caesuras_in_synthetic_staff(self) -> None:
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest("OpenCV not installed")
+
+        h, w = 220, 900
+        sp = 20.0
+        top_y = 65.0
+        blank = np.full((h, w), 255, dtype=np.uint8)
+        for line_i in range(5):
+            y = int(round(top_y + line_i * sp))
+            cv2.line(blank, (0, y), (w - 1, y), 0, 2)
+
+        self.assertEqual(detect_caesuras_in_staff(blank, top_y, sp), [])
+
+        with_caesura = blank.copy()
+        cx = 640
+        dx = 12
+        half_h = 18
+        for offset in (-5, 5):
+            cv2.line(
+                with_caesura,
+                (cx + offset - dx, int(top_y + half_h)),
+                (cx + offset + dx, int(top_y - half_h)),
+                0,
+                3,
+            )
+        hits = detect_caesuras_in_staff(with_caesura, top_y, sp)
+        self.assertEqual(len(hits), 1)
+        self.assertLess(abs(hits[0] - cx), 10.0)
+
+    def test_caesura_roundtrip_and_playback_pause(self) -> None:
+        base_score = ScoreIR(
+            title="Caesura Test",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Trumpet",
+                    instrument="trumpet_bb",
+                    measures=[
+                        Measure(
+                            number=1,
+                            time_signature=TimeSignature(4, 4),
+                            key_signature=KeySignature(0),
+                            events=[
+                                NoteEvent("e1", "1", 1, Fraction(0), Fraction(2), [Pitch.from_name("G4")]),
+                                NoteEvent("e2", "1", 1, Fraction(2), Fraction(2), [Pitch.from_name("C5")]),
+                            ],
+                        )
+                    ],
+                )
+            ],
+        )
+        caesura_score = ScoreIR(
+            title="Caesura Test",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Trumpet",
+                    instrument="trumpet_bb",
+                    measures=[
+                        Measure(
+                            number=1,
+                            time_signature=TimeSignature(4, 4),
+                            key_signature=KeySignature(0),
+                            events=[
+                                NoteEvent(
+                                    "e1",
+                                    "1",
+                                    1,
+                                    Fraction(0),
+                                    Fraction(2),
+                                    [Pitch.from_name("G4")],
+                                    caesura_after=True,
+                                ),
+                                NoteEvent("e2", "1", 1, Fraction(2), Fraction(2), [Pitch.from_name("C5")]),
+                            ],
+                        )
+                    ],
+                )
+            ],
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            xml_path = export_musicxml(caesura_score, Path(td) / "c.musicxml")
+            xml_text = xml_path.read_text(encoding="utf-8")
+            self.assertIn("<caesura", xml_text)
+            reloaded = load_musicxml(xml_path)
+            self.assertTrue(reloaded.parts[0].measures[0].events[0].caesura_after)
+
+            mei_path = export_mei(reloaded, Path(td) / "c.mei")
+            self.assertIn("<caesura", mei_path.read_text(encoding="utf-8"))
+
+        perf_plain = realize_score(base_score, default_bpm=100.0)
+        perf_caesura = realize_score(caesura_score, default_bpm=100.0)
+        self.assertGreater(perf_caesura.duration_seconds, perf_plain.duration_seconds + 0.1)
+        plain_n0 = perf_plain.tracks[0].notes[0]
+        caesura_n0 = perf_caesura.tracks[0].notes[0]
+        self.assertLess(caesura_n0.tick_off - caesura_n0.tick_on, plain_n0.tick_off - plain_n0.tick_on)
+
+
+if __name__ == "__main__":
+    unittest.main()

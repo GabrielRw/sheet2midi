@@ -223,10 +223,17 @@ def validate_score(score: ScoreIR) -> ValidationReport:
             # Check per (voice, staff) beat sum
             is_first = m_idx == 0
             is_last = m_idx == len(part.measures) - 1
+            primary_ok_by_staff: dict[int, bool] = {}
+            for vs, spans in voice_spans.items():
+                if vs[0] == "1":
+                    primary_ok_by_staff[vs[1]] = _check_tolerance(max(end for _, end in spans), expected_q)
             for vs, spans in voice_spans.items():
                 actual_q = max(end for _, end in spans)
                 sum_dur = sum((end - start for start, end in spans), Fraction(0))
                 if not _check_tolerance(actual_q, expected_q):
+                    if vs[0] != "1" and actual_q < expected_q and primary_ok_by_staff.get(vs[1], False):
+                        # Partial secondary or cue voice is allowed when voice 1 fills the bar
+                        continue
                     if is_first and (measure.implicit_pickup or actual_q < expected_q):
                         # Pickup measure allowed
                         continue

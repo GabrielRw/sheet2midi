@@ -104,6 +104,41 @@ class TestValidator(unittest.TestCase):
         self.assertIn("DOUBLE_ACC", warn_codes)
         self.assertIn("LARGE_LEAP", warn_codes)
 
+    def test_partial_secondary_voice_allowed_when_voice1_complete(self) -> None:
+        score = ScoreIR(
+            title="Cue Voice",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Trumpet",
+                    instrument="trumpet_bb",
+                    measures=[
+                        Measure(
+                            number=1,
+                            time_signature=TimeSignature(12, 8),
+                            key_signature=KeySignature(-3),
+                            events=[
+                                NoteEvent("v1_1", "1", 1, Fraction(0), Fraction(6), [Pitch.from_name("C5")]),
+                                NoteEvent("v2_1", "2", 1, Fraction(0), Fraction(3), [Pitch.from_name("G4")]),
+                            ],
+                        ),
+                        Measure(
+                            number=2,
+                            events=[
+                                NoteEvent("v1_2", "1", 1, Fraction(0), Fraction(6), [Pitch.from_name("D5")]),
+                                NoteEvent("v2_2", "2", 1, Fraction(0), Fraction(7), [Pitch.from_name("F4")]),
+                            ],
+                        ),
+                    ],
+                )
+            ],
+        )
+        report = validate_score(score)
+        self.assertFalse(report.ok)
+        self.assertEqual(len(report.errors), 1)
+        self.assertEqual(report.errors[0].location, "P1:m2")
+        self.assertEqual(report.errors[0].code, "BEAT_SUM")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -558,6 +558,7 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                     articulations: list[str] = []
                     ornaments: list[str] = []
                     breath_after = False
+                    caesura_after = False
 
                     notations = child.find("notations")
                     if notations is not None:
@@ -582,6 +583,8 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                                         articulations.append(mapped_art)
                                 elif a_tag == "breath-mark":
                                     breath_after = True
+                                elif a_tag == "caesura":
+                                    caesura_after = True
                         orn_el = notations.find("ornaments")
                         if orn_el is not None:
                             for oc in orn_el:
@@ -606,6 +609,16 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                     graces = pending_graces.pop((voice, staff), []) if not is_rest else []
                     lyric_text = child.findtext("lyric/text")
                     explicit_acc = child.find("accidental") is not None
+                    tuplet: tuple[int, int] | None = None
+                    tm_el = child.find("time-modification")
+                    if tm_el is not None:
+                        try:
+                            act = int(tm_el.findtext("actual-notes") or "0")
+                            norm = int(tm_el.findtext("normal-notes") or "0")
+                            if act > 0 and norm > 0 and act != norm:
+                                tuplet = (act, norm)
+                        except ValueError:
+                            tuplet = None
 
                     ev = NoteEvent(
                         id=ev_id,
@@ -620,6 +633,8 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                         ornaments=ornaments,
                         graces=graces,
                         breath_after=breath_after,
+                        caesura_after=caesura_after,
+                        tuplet=tuplet,
                         explicit_accidental=explicit_acc,
                         lyric=lyric_text.strip() if lyric_text else None,
                     )

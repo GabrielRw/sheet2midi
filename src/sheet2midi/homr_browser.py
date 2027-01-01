@@ -355,6 +355,9 @@ async def _parse_staff_async(
         symbols = [s for s in symbols if is_upper_or_has_no_position(s.position)]
 
     symbols = await _read_numbers_async(staff_image, symbols, transformed_staff, js_bridge)
+    from .ingest.homr_postprocess import attach_caesuras_to_symbols
+
+    attach_caesuras_to_symbols(staff_image, symbols, transformed_staff)
     for sym in symbols:
         center = _get_symbol_center(sym)
         if center is not None:
@@ -564,7 +567,9 @@ async def recognize_pages_homr_browser(
 
         xml_el = generate_xml(xml_args, voices, "", inherited_times)
         inherited_times = last_time_signatures(xml_el)
-        xml_str = ET.tostring(xml_el, encoding="unicode", xml_declaration=True)
+        from .ingest.homr_postprocess import restore_compound_duplets_xml
+
+        xml_str = restore_compound_duplets_xml(ET.tostring(xml_el, encoding="unicode", xml_declaration=True))
         xml_pages.append(xml_str)
 
     return xml_pages

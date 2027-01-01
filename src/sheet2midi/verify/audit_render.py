@@ -45,8 +45,18 @@ def _duration_type_and_dots(dur_q: Fraction) -> tuple[str | None, int]:
     return mapping.get(dur_q, (None, 0))
 
 
-def _quantize_mei_duration(dur_q: Fraction) -> tuple[str, int, int]:
-    """Return (mei_dur, dots, tuplet_num) where tuplet_num is 3 for triplet/sextuplet values else 1."""
+def _quantize_mei_duration(dur_q: Fraction, tuplet: tuple[int, int] | None = None) -> tuple[str, int, int]:
+    """Return (mei_dur, dots, tuplet_num) where tuplet_num is 2 for duplet, 3 for triplet/sextuplet, else 1."""
+    if tuplet == (2, 3):
+        duplet_map: dict[Fraction, tuple[str, int, int]] = {
+            Fraction(3): ("2", 0, 2),
+            Fraction(3, 2): ("4", 0, 2),
+            Fraction(3, 4): ("8", 0, 2),
+            Fraction(3, 8): ("16", 0, 2),
+            Fraction(3, 16): ("32", 0, 2),
+        }
+        if dur_q in duplet_map:
+            return duplet_map[dur_q]
     exact_map: dict[Fraction, tuple[str, int, int]] = {
         Fraction(4): ("1", 0, 1),
         Fraction(3): ("2", 1, 1),
@@ -93,7 +103,7 @@ def _build_mei_event_element(
     mei_ns: str,
     xml_ns: str,
 ) -> tuple[ET.Element, int]:
-    dur_s, dots, tup = _quantize_mei_duration(ev.duration)
+    dur_s, dots, tup = _quantize_mei_duration(ev.duration, getattr(ev, "tuplet", None))
     if ev.is_rest:
         r_attrs = {"dur": dur_s}
         if dots:
@@ -147,6 +157,13 @@ def _flush_mei_beam(layer: ET.Element, beam_buf: list[tuple[ET.Element, int]], m
         layer.append(beam_buf[0][0])
         beam_buf.clear()
         return
+    if len(beam_buf) == 2 and all(t == 2 for _, t in beam_buf):
+        beam_el = ET.SubElement(layer, f"{{{mei_ns}}}beam")
+        tup_el = ET.SubElement(beam_el, f"{{{mei_ns}}}tuplet", {"num": "2", "numbase": "3", "bracket.visible": "true", "num.format": "count"})
+        for elem, _ in beam_buf:
+            tup_el.append(elem)
+        beam_buf.clear()
+        return
     if len(beam_buf) == 2 and all(t == 3 for _, t in beam_buf):
         tup_el = ET.SubElement(layer, f"{{{mei_ns}}}tuplet", {"num": "3", "numbase": "2", "bracket.visible": "false", "num.format": "count"})
         for elem, _ in beam_buf:
@@ -164,6 +181,12 @@ def _flush_mei_beam(layer: ET.Element, beam_buf: list[tuple[ET.Element, int]], m
     else:
         k = 0
         while k < len(beam_buf):
+            if beam_buf[k][1] == 2 and k + 1 < len(beam_buf) and beam_buf[k + 1][1] == 2:
+                tup_el = ET.SubElement(beam_el, f"{{{mei_ns}}}tuplet", {"num": "2", "numbase": "3", "bracket.visible": "true", "num.format": "count"})
+                tup_el.append(beam_buf[k][0])
+                tup_el.append(beam_buf[k + 1][0])
+                k += 2
+                continue
             if beam_buf[k][1] == 3:
                 end = k
                 while end < len(beam_buf) and beam_buf[end][1] == 3:
@@ -262,15 +285,27 @@ def export_musicxml(score: ScoreIR, out_path: Union[str, Path]) -> Path:
                         ET.SubElement(n_el, "rest")
                         ET.SubElement(n_el, "duration").text = str(ev_dur_ticks)
                         ET.SubElement(n_el, "voice").text = voice
-                        nt, ndots = _duration_type_and_dots(ev.duration)
-                        if nt:
-                            ET.SubElement(n_el, "type").text = nt
-                        for _ in range(ndots):
-                            ET.SubElement(n_el, "dot")
+                        if getattr(ev, "tuplet", None) == (2, 3) and ev.duration in (Fraction(3), Fraction(3, 2), Fraction(3, 4), Fraction(3, 8)):
+                            nt, ndots = _duration_type_and_dots(ev.duration * Fraction(2, 3))
+                            if nt:
+                                ET.SubElement(n_el, "type").text = nt
+                            tm_el = ET.SubElement(n_el, "time-modification")
+                            ET.SubElement(tm_el, "actual-notes").text = "2"
+                            ET.SubElement(tm_el, "normal-notes").text = "3"
+                        else:
+                            nt, ndots = _duration_type_and_dots(ev.duration)
+                            if nt:
+                                ET.SubElement(n_el, "type").text = nt
+                            for _ in range(ndots):
+                                ET.SubElement(n_el, "dot")
                         ET.SubElement(n_el, "staff").text = str(staff)
-                        if ev.ornaments and "fermata" in ev.ornaments:
+                        if (ev.ornaments and "fermata" in ev.ornaments) or ev.caesura_after:
                             nots = ET.SubElement(n_el, "notations")
-                            ET.SubElement(nots, "fermata")
+                            if ev.ornaments and "fermata" in ev.ornaments:
+                                ET.SubElement(nots, "fermata")
+                            if ev.caesura_after:
+                                arts_el = ET.SubElement(nots, "articulations")
+                                ET.SubElement(arts_el, "caesura")
                     else:
                         for p_i, pitch in enumerate(ev.pitches):
                             n_el = ET.SubElement(m_el, "note")
@@ -287,11 +322,19 @@ def export_musicxml(score: ScoreIR, out_path: Union[str, Path]) -> Path:
                             if pitch.tie_start or ev.tie_start:
                                 ET.SubElement(n_el, "tie", type="start")
                             ET.SubElement(n_el, "voice").text = voice
-                            nt, ndots = _duration_type_and_dots(ev.duration)
-                            if nt:
-                                ET.SubElement(n_el, "type").text = nt
-                            for _ in range(ndots):
-                                ET.SubElement(n_el, "dot")
+                            if getattr(ev, "tuplet", None) == (2, 3) and ev.duration in (Fraction(3), Fraction(3, 2), Fraction(3, 4), Fraction(3, 8)):
+                                nt, ndots = _duration_type_and_dots(ev.duration * Fraction(2, 3))
+                                if nt:
+                                    ET.SubElement(n_el, "type").text = nt
+                                tm_el = ET.SubElement(n_el, "time-modification")
+                                ET.SubElement(tm_el, "actual-notes").text = "2"
+                                ET.SubElement(tm_el, "normal-notes").text = "3"
+                            else:
+                                nt, ndots = _duration_type_and_dots(ev.duration)
+                                if nt:
+                                    ET.SubElement(n_el, "type").text = nt
+                                for _ in range(ndots):
+                                    ET.SubElement(n_el, "dot")
                             ET.SubElement(n_el, "staff").text = str(staff)
                             has_nots = (
                                 ev.id in slur_starts
@@ -299,6 +342,7 @@ def export_musicxml(score: ScoreIR, out_path: Union[str, Path]) -> Path:
                                 or ev.articulations
                                 or ev.ornaments
                                 or ev.breath_after
+                                or ev.caesura_after
                             )
                             if p_i == 0 and has_nots:
                                 nots = ET.SubElement(n_el, "notations")
@@ -306,13 +350,15 @@ def export_musicxml(score: ScoreIR, out_path: Union[str, Path]) -> Path:
                                     ET.SubElement(nots, "slur", type="stop", number="1")
                                 if ev.id in slur_starts:
                                     ET.SubElement(nots, "slur", type="start", number="1")
-                                if ev.articulations or ev.breath_after:
+                                if ev.articulations or ev.breath_after or ev.caesura_after:
                                     arts_el = ET.SubElement(nots, "articulations")
                                     for a in ev.articulations:
                                         tag = "strong-accent" if a == "marcato" else ("detached-legato" if a == "portato" else a)
                                         ET.SubElement(arts_el, tag)
                                     if ev.breath_after:
                                         ET.SubElement(arts_el, "breath-mark")
+                                    if ev.caesura_after:
+                                        ET.SubElement(arts_el, "caesura")
                                 if ev.ornaments:
                                     orns_el = ET.SubElement(nots, "ornaments")
                                     for o in ev.ornaments:
@@ -518,16 +564,39 @@ def export_mei(
                         continue
 
                     beam_buf: list[tuple[ET.Element, int]] = []
+                    duplet_buf: list[ET.Element] = []
                     for ev in v_evs:
                         elem, tup = _build_mei_event_element(ev, ev_to_xmlid, p.id, abs_st, pending_ctrls, MEI_NS, XML_NS)
-                        if ev.is_rest or ev.duration >= Fraction(4, 5):
+                        if tup == 2:
                             _flush_mei_beam(layer, beam_buf, MEI_NS)
-                            layer.append(elem)
+                            duplet_buf.append(elem)
+                            if len(duplet_buf) == 2:
+                                tup_el = ET.SubElement(
+                                    layer,
+                                    f"{{{MEI_NS}}}tuplet",
+                                    {"num": "2", "numbase": "3", "bracket.visible": "true", "num.format": "count"},
+                                )
+                                if not any(e.tag.endswith("}rest") for e in duplet_buf):
+                                    b_el = ET.SubElement(tup_el, f"{{{MEI_NS}}}beam")
+                                    for d_el in duplet_buf:
+                                        b_el.append(d_el)
+                                else:
+                                    for d_el in duplet_buf:
+                                        tup_el.append(d_el)
+                                duplet_buf.clear()
                         else:
-                            beam_buf.append((elem, tup))
-                        next_onset = ev.onset + ev.duration
-                        if int((next_onset + Fraction(1, 1000)) // beam_span) > int((ev.onset + Fraction(1, 1000)) // beam_span):
-                            _flush_mei_beam(layer, beam_buf, MEI_NS)
+                            if duplet_buf:
+                                for d_el in duplet_buf:
+                                    layer.append(d_el)
+                                duplet_buf.clear()
+                            if ev.is_rest or ev.duration >= Fraction(4, 5):
+                                _flush_mei_beam(layer, beam_buf, MEI_NS)
+                                layer.append(elem)
+                            else:
+                                beam_buf.append((elem, tup))
+                            next_onset = ev.onset + ev.duration
+                            if int((next_onset + Fraction(1, 1000)) // beam_span) > int((ev.onset + Fraction(1, 1000)) // beam_span):
+                                _flush_mei_beam(layer, beam_buf, MEI_NS)
 
                         if not ev.is_rest and ev.breath_after:
                             end_tstamp = 1.0 + float((ev.onset + ev.duration) / beat_q)
@@ -535,6 +604,16 @@ def export_mei(
                             pending_ctrls.append(
                                 ET.Element(f"{{{MEI_NS}}}breath", {"staff": str(abs_st), "tstamp": f"{tstamp:.2f}", "place": "above"})
                             )
+                        if ev.caesura_after:
+                            end_tstamp = 1.0 + float((ev.onset + ev.duration) / beat_q)
+                            tstamp = min(cur_meter_count + 0.90, max(1.25, end_tstamp - 0.14))
+                            pending_ctrls.append(
+                                ET.Element(f"{{{MEI_NS}}}caesura", {"staff": str(abs_st), "tstamp": f"{tstamp:.2f}", "place": "above"})
+                            )
+                    if duplet_buf:
+                        for d_el in duplet_buf:
+                            layer.append(d_el)
+                        duplet_buf.clear()
                     _flush_mei_beam(layer, beam_buf, MEI_NS)
 
             for dm in p.dynamics:

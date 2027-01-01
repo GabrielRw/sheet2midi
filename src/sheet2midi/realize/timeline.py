@@ -32,6 +32,7 @@ class PlayNote:
     ornaments: list[str] = field(default_factory=list)
     graces: list[GraceNote] = field(default_factory=list)
     breath_after: bool = False
+    caesura_after: bool = False
     slurred_from_prev: bool = False
     slurred_to_next: bool = False
     lyric: str | None = None
@@ -226,6 +227,8 @@ def build_play_notes(part: Part, unrolled: list[UnrolledMeasure]) -> tuple[list[
                         prev_note.written_segments.append((ev.id, g_start, ev.duration))
                         if ev.breath_after:
                             prev_note.breath_after = True
+                        if ev.caesura_after:
+                            prev_note.caesura_after = True
                         if not p_tie_start:
                             del open_ties[tie_key]
                         continue
@@ -244,6 +247,7 @@ def build_play_notes(part: Part, unrolled: list[UnrolledMeasure]) -> tuple[list[
                     ornaments=list(ev.ornaments),
                     graces=list(ev.graces) if p_idx == 0 else [],
                     breath_after=ev.breath_after,
+                    caesura_after=ev.caesura_after,
                     slurred_from_prev=slurred_from_prev,
                     lyric=ev.lyric if p_idx == 0 else None,
                     written_segments=[(ev.id, g_start, ev.duration)],
