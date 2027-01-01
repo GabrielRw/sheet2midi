@@ -43,9 +43,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p _site/models/smt
-          gh release download models-smt-v1 --repo "${{ github.repository }}" --dir _site/models/smt --pattern "smt_encoder.onnx" --pattern "smt_decoder_step.onnx" --pattern "vocab.json" --pattern "manifest.json"
-          ls -lh _site/models/smt
+          mkdir -p _site/models/homr
+          gh release download models-homr-v1 --repo "${{ github.repository }}" --dir _site/models/homr
+          ls -lh _site/models/homr
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
