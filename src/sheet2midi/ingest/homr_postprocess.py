@@ -264,7 +264,7 @@ def restore_compound_duplets_xml(xml_str: str) -> str:
         if _strip_ns_tag(part_el.tag) != "part":
             continue
         cur_num, cur_den, cur_div = 4, 4, 1
-        part_pairs: list[tuple[ET.Element, ET.Element]] = []
+        part_run_edits: list[tuple[ET.Element, list[tuple[ET.Element, ET.Element]], list[ET.Element], ET.Element | None]] = []
         part_all_note_groups: dict[int, list[ET.Element]] = {}
 
         for m_el in list(part_el):
@@ -289,44 +289,81 @@ def restore_compound_duplets_xml(xml_str: str) -> str:
             if not (cur_num in (6, 9, 12) and cur_den in (4, 8, 16)):
                 continue
 
-            by_voice: dict[str, list[tuple[ET.Element, Fraction, bool, str | None]]] = {}
-            prev_main: ET.Element | None = None
+            # Split measure into voice runs separated by <backup>.
+            runs: list[tuple[list[ET.Element], ET.Element | None]] = []
+            cur_run: list[ET.Element] = []
+            voices_per_staff: dict[str, set[str]] = {}
             for ch in list(m_el):
-                if _strip_ns_tag(ch.tag) != "note":
-                    continue
-                if any(_strip_ns_tag(sc.tag) == "grace" for sc in ch):
-                    continue
-                if any(_strip_ns_tag(sc.tag) == "chord" for sc in ch):
-                    if prev_main is not None:
-                        part_all_note_groups.setdefault(id(prev_main), []).append(ch)
-                    continue
-                prev_main = ch
-                if any(_strip_ns_tag(sc.tag) == "time-modification" for sc in ch):
-                    continue
-                dur_el = next((c for c in list(ch) if _strip_ns_tag(c.tag) == "duration"), None)
-                if dur_el is None:
-                    continue
-                try:
-                    dur_ticks = int((dur_el.text or "0").strip())
-                except ValueError:
-                    continue
-                dur_q = Fraction(dur_ticks, cur_div)
-                v_el = next((c for c in list(ch) if _strip_ns_tag(c.tag) == "voice"), None)
-                voice = (v_el.text or "1").strip() if v_el is not None else "1"
-                is_rest = any(_strip_ns_tag(sc.tag) == "rest" for sc in ch)
-                beam1: str | None = None
-                for sc in ch:
-                    if _strip_ns_tag(sc.tag) == "beam" and sc.get("number", "1") == "1":
-                        beam1 = (sc.text or "").strip()
-                        break
-                by_voice.setdefault(voice, []).append((ch, dur_q, is_rest, beam1))
+                tag = _strip_ns_tag(ch.tag)
+                if tag == "backup":
+                    runs.append((cur_run, ch))
+                    cur_run = []
+                else:
+                    cur_run.append(ch)
+                    if tag == "note" and not any(_strip_ns_tag(sc.tag) == "grace" for sc in ch):
+                        v_el = next((c for c in list(ch) if _strip_ns_tag(c.tag) == "voice"), None)
+                        s_el = next((c for c in list(ch) if _strip_ns_tag(c.tag) == "staff"), None)
+                        voice = (v_el.text or "1").strip() if v_el is not None else "1"
+                        staff = (s_el.text or "1").strip() if s_el is not None else "1"
+                        voices_per_staff.setdefault(staff, set()).add(voice)
+            runs.append((cur_run, None))
 
             expected_q = Fraction(cur_num * 4, cur_den)
             sub_q = Fraction(4, cur_den)
             beat_q = 3 * sub_q
             n_beats = cur_num // 3
 
-            for evs in by_voice.values():
+            for run_elems, following_backup in runs:
+                evs: list[tuple[ET.Element, Fraction, bool, str | None]] = []
+                fwd_elems: list[ET.Element] = []
+                run_staves: set[str] = set()
+                has_tm = False
+                prev_main: ET.Element | None = None
+
+                for ch in run_elems:
+                    tag = _strip_ns_tag(ch.tag)
+                    if tag == "forward":
+                        fd_el = next((c for c in list(ch) if _strip_ns_tag(c.tag) == "duration"), None)
+                        try:
+                            fd_val = int((fd_el.text or "0").strip()) if fd_el is not None else 0
+                        except ValueError:
+                            fd_val = 0
+                        if fd_val > 0:
+                            fwd_elems.append(ch)
+                        continue
+                    if tag != "note":
+                        continue
+                    if any(_strip_ns_tag(sc.tag) == "grace" for sc in ch):
+                        continue
+                    if any(_strip_ns_tag(sc.tag) == "chord" for sc in ch):
+                        if prev_main is not None:
+                            part_all_note_groups.setdefault(id(prev_main), []).append(ch)
+                        continue
+                    prev_main = ch
+                    if any(_strip_ns_tag(sc.tag) == "time-modification" for sc in ch):
+                        has_tm = True
+                        continue
+                    dur_el = next((c for c in list(ch) if _strip_ns_tag(c.tag) == "duration"), None)
+                    if dur_el is None:
+                        continue
+                    try:
+                        dur_ticks = int((dur_el.text or "0").strip())
+                    except ValueError:
+                        continue
+                    dur_q = Fraction(dur_ticks, cur_div)
+                    s_el = next((c for c in list(ch) if _strip_ns_tag(c.tag) == "staff"), None)
+                    staff = (s_el.text or "1").strip() if s_el is not None else "1"
+                    run_staves.add(staff)
+                    is_rest = any(_strip_ns_tag(sc.tag) == "rest" for sc in ch)
+                    beam1: str | None = None
+                    for sc in ch:
+                        if _strip_ns_tag(sc.tag) == "beam" and sc.get("number", "1") == "1":
+                            beam1 = (sc.text or "").strip()
+                            break
+                    evs.append((ch, dur_q, is_rest, beam1))
+
+                if has_tm or not evs:
+                    continue
                 tot = sum((d for _, d, _, _ in evs), Fraction(0))
                 deficit = expected_q - tot
                 if deficit <= 0 or deficit % sub_q != 0:
@@ -335,19 +372,37 @@ def restore_compound_duplets_xml(xml_str: str) -> str:
                 sol = _solve_compound_duplets(evs, sub_q, beat_q, n_beats, k_need)
                 if not sol:
                     continue
-                for start_idx in sol:
-                    part_pairs.append((evs[start_idx][0], evs[start_idx + 1][0]))
 
-        if not part_pairs:
+                if fwd_elems:
+                    # Only strip <forward> elements when this run is the sole voice on its staff
+                    # and every matched duplet pair is a clean begin/end beam pair.
+                    sole_on_staff = (
+                        len(run_staves) == 1
+                        and len(voices_per_staff.get(next(iter(run_staves)), set())) == 1
+                    )
+                    all_clean_beams = all(
+                        evs[idx][3] == "begin" and evs[idx + 1][3] == "end"
+                        for idx in sol
+                    )
+                    if not (sole_on_staff and all_clean_beams):
+                        continue
+
+                pairs = [(evs[start_idx][0], evs[start_idx + 1][0]) for start_idx in sol]
+                part_run_edits.append((m_el, pairs, fwd_elems, following_backup))
+
+        if not part_run_edits:
             continue
 
         any_changed = True
         need_double = False
-        for first_el, second_el in part_pairs:
-            for el in (first_el, second_el):
-                d_el = next((c for c in list(el) if _strip_ns_tag(c.tag) == "duration"), None)
-                if d_el is not None and (int((d_el.text or "0").strip()) * 3) % 2 != 0:
-                    need_double = True
+        for _m_el, pairs, _fwds, _bk in part_run_edits:
+            for first_el, second_el in pairs:
+                for el in (first_el, second_el):
+                    d_el = next((c for c in list(el) if _strip_ns_tag(c.tag) == "duration"), None)
+                    if d_el is not None and (int((d_el.text or "0").strip()) * 3) % 2 != 0:
+                        need_double = True
+                        break
+                if need_double:
                     break
             if need_double:
                 break
@@ -355,29 +410,54 @@ def restore_compound_duplets_xml(xml_str: str) -> str:
         if need_double:
             for el in part_el.iter():
                 tag = _strip_ns_tag(el.tag)
-                if tag in ("divisions", "duration") and (el.text or "").strip().isdigit():
+                if tag in ("divisions", "duration", "offset") and (el.text or "").strip().isdigit():
                     el.text = str(int((el.text or "0").strip()) * 2)
 
-        for first_el, second_el in part_pairs:
-            for el, tup_kind in ((first_el, "start"), (second_el, "stop")):
-                targets = [el] + part_all_note_groups.get(id(el), [])
-                for t_el in targets:
-                    d_el = next((c for c in list(t_el) if _strip_ns_tag(c.tag) == "duration"), None)
-                    if d_el is not None and (d_el.text or "").strip().isdigit():
-                        old_ticks = int((d_el.text or "0").strip())
-                        d_el.text = str((old_ticks * 3) // 2)
-                    if not any(_strip_ns_tag(sc.tag) == "time-modification" for sc in t_el):
-                        tm = ET.Element("time-modification")
-                        ET.SubElement(tm, "actual-notes").text = "2"
-                        ET.SubElement(tm, "normal-notes").text = "3"
-                        # Insert right after <type> if present, else append
-                        insert_at = len(list(t_el))
-                        for c_i, child in enumerate(list(t_el)):
-                            if _strip_ns_tag(child.tag) == "type":
-                                insert_at = c_i + 1
-                                break
-                        t_el.insert(insert_at, tm)
-                _append_tuplet_notation(el, tup_kind)
+        for m_el, pairs, fwd_elems, following_backup in part_run_edits:
+            added_main_total = 0
+            for first_el, second_el in pairs:
+                for el, tup_kind in ((first_el, "start"), (second_el, "stop")):
+                    d_main = next((c for c in list(el) if _strip_ns_tag(c.tag) == "duration"), None)
+                    if d_main is not None and (d_main.text or "").strip().isdigit():
+                        old_m = int((d_main.text or "0").strip())
+                        added_main_total += ((old_m * 3) // 2) - old_m
+                    targets = [el] + part_all_note_groups.get(id(el), [])
+                    for t_el in targets:
+                        d_el = next((c for c in list(t_el) if _strip_ns_tag(c.tag) == "duration"), None)
+                        if d_el is not None and (d_el.text or "").strip().isdigit():
+                            old_ticks = int((d_el.text or "0").strip())
+                            d_el.text = str((old_ticks * 3) // 2)
+                        if not any(_strip_ns_tag(sc.tag) == "time-modification" for sc in t_el):
+                            tm = ET.Element("time-modification")
+                            ET.SubElement(tm, "actual-notes").text = "2"
+                            ET.SubElement(tm, "normal-notes").text = "3"
+                            # Insert right after <type> if present, else append
+                            insert_at = len(list(t_el))
+                            for c_i, child in enumerate(list(t_el)):
+                                if _strip_ns_tag(child.tag) == "type":
+                                    insert_at = c_i + 1
+                                    break
+                            t_el.insert(insert_at, tm)
+                    _append_tuplet_notation(el, tup_kind)
+
+            removed_fwd_ticks = 0
+            for fe in fwd_elems:
+                fd_el = next((c for c in list(fe) if _strip_ns_tag(c.tag) == "duration"), None)
+                if fd_el is not None and (fd_el.text or "").strip().isdigit():
+                    removed_fwd_ticks += int((fd_el.text or "0").strip())
+                if fe in list(m_el):
+                    m_el.remove(fe)
+
+            if following_backup is not None:
+                bd_el = next((c for c in list(following_backup) if _strip_ns_tag(c.tag) == "duration"), None)
+                if bd_el is not None and (bd_el.text or "").strip().isdigit():
+                    old_b = int((bd_el.text or "0").strip())
+                    new_b = max(0, old_b + added_main_total - removed_fwd_ticks)
+                    if new_b == 0:
+                        if following_backup in list(m_el):
+                            m_el.remove(following_backup)
+                    else:
+                        bd_el.text = str(new_b)
 
     if not any_changed:
         return xml_str

@@ -907,6 +907,105 @@ def _repair_spurious_voice_triplets_in_part(part: ET.Element) -> None:
                     bd_el.text = str(new_b)
 
 
+_COMPOUND_TRIPLET_REPAIR_METERS = frozenset({
+    (6, 8),
+    (9, 8),
+    (12, 8),
+    (6, 4),
+    (9, 4),
+    (12, 4),
+})
+
+
+def _repair_partial_spurious_triplets_in_compound_part(part: ET.Element) -> None:
+    """Undo spurious 3:2 triplets inside compound meter runs when untupling matches the bar exactly."""
+    cur_div = 1
+    cur_time = (4, 4)
+    qualifying: list[tuple[ET.Element, list[tuple[ET.Element, list[ET.Element], int]], ET.Element | None]] = []
+
+    for m in _find_children(part, "measure"):
+        attr = _find_child(m, "attributes")
+        if attr is not None:
+            d_el = _find_child(attr, "divisions")
+            if d_el is not None:
+                d_val = _parse_int(d_el.text)
+                if d_val and d_val > 0:
+                    cur_div = d_val
+            t_el = _find_child(attr, "time")
+            if t_el is not None:
+                parsed_t = _parse_time_element(t_el)
+                if parsed_t is not None:
+                    cur_time = parsed_t
+
+        if cur_time not in _COMPOUND_TRIPLET_REPAIR_METERS:
+            continue
+        exp_q = _measure_expected_quarters(*cur_time)
+
+        for run_elems, following_backup in _split_measure_runs(m):
+            note_q = Fraction(0)
+            fwd_q = Fraction(0)
+            untup_q = Fraction(0)
+            tm_entries: list[tuple[ET.Element, list[ET.Element], int]] = []
+            last_tm_entry: tuple[ET.Element, list[ET.Element], int] | None = None
+
+            for el in run_elems:
+                tag = _strip_ns(el.tag)
+                if tag == "forward":
+                    fd = _parse_int(_child_text(el, "duration"), 0) or 0
+                    if fd > 0:
+                        fwd_q += Fraction(fd, cur_div)
+                    last_tm_entry = None
+                elif tag == "note":
+                    if _find_child(el, "grace") is not None:
+                        continue
+                    if _find_child(el, "chord") is not None:
+                        if last_tm_entry is not None:
+                            last_tm_entry[1].append(el)
+                        continue
+                    dur = _parse_int(_child_text(el, "duration"), 0) or 0
+                    dur_q = Fraction(dur, cur_div)
+                    note_q += dur_q
+                    if _is_triplet_3_2(el):
+                        untup_q += dur_q * Fraction(3, 2)
+                        last_tm_entry = (el, [], dur)
+                        tm_entries.append(last_tm_entry)
+                    else:
+                        untup_q += dur_q
+                        last_tm_entry = None
+
+            if len(tm_entries) >= 3 and (note_q + fwd_q) < exp_q and untup_q == exp_q:
+                qualifying.append((m, tm_entries, following_backup))
+
+    if not qualifying:
+        return
+
+    needs_double = any(
+        dur % 2 != 0
+        for _m, tm_entries, _bk in qualifying
+        for _el, _chords, dur in tm_entries
+    )
+    if needs_double:
+        _scale_part_ticks(part, 2)
+
+    for _m, tm_entries, following_backup in qualifying:
+        added_ticks = 0
+        for main_el, chords, _ in tm_entries:
+            d_el = _find_child(main_el, "duration")
+            old_d = _parse_int(d_el.text if d_el is not None else None, 0) or 0
+            new_d = (old_d * 3) // 2
+            added_ticks += new_d - old_d
+            for t_el in [main_el, *chords]:
+                td_el = _find_child(t_el, "duration")
+                if td_el is not None:
+                    td_el.text = str(new_d)
+                _strip_triplet_markup(t_el)
+        if following_backup is not None and added_ticks > 0:
+            bd_el = _find_child(following_backup, "duration")
+            if bd_el is not None:
+                old_b = _parse_int(bd_el.text, 0) or 0
+                bd_el.text = str(old_b + added_ticks)
+
+
 def _sync_sibling_parts(root: ET.Element) -> None:
     """Sync whole measure rest durations (including pickups) and structural barlines across sibling parts."""
     parts = _find_children(root, "part")
@@ -1828,6 +1927,7 @@ def sanitize_musicxml_tree(root: ET.Element) -> ET.Element:
     for part in _find_children(root, "part"):
         _repair_spurious_forwards_in_part(part)
         _repair_spurious_voice_triplets_in_part(part)
+        _repair_partial_spurious_triplets_in_compound_part(part)
         _rebalance_same_staff_voices_in_part(part)
         _clamp_voice_forward_overflow_in_part(part)
         _repair_orphan_subbeam_notes_in_part(part)
