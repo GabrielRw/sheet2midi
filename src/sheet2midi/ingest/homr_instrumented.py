@@ -8,6 +8,7 @@ import json
 import math
 import shutil
 from dataclasses import asdict, dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
 
@@ -23,6 +24,450 @@ BARLINE_TOKENS = frozenset({
     "repeatEndStart",
 })
 EXPLICIT_ACCIDENTALS = frozenset({"#", "##", "b", "bb", "N"})
+_VALID_RHYTHM_DENOMS = frozenset({"1", "2", "3", "4", "6", "8", "12", "16", "24", "32", "48", "64"})
+_SPLIT_BARLINE_TOKENS = frozenset({"doublebarline", "bolddoublebarline", "repeatStart", "repeatEnd", "repeatEndStart"})
+
+
+def _rhythm_token_duration_whole(tok: str) -> Fraction | None:
+    """Parse a clean timed homr rhythm token into its whole note Fraction duration.
+
+    Explicitly rejects breve/whole measure 0, 128th, grace ('G'), and multi measure ('m') tokens.
+    """
+    if not tok:
+        return None
+    if tok.startswith("note_"):
+        body = tok[5:]
+    elif tok.startswith("rest_"):
+        body = tok[5:]
+    else:
+        return None
+    if not body or "G" in body or body.endswith("m"):
+        return None
+
+    dots = 0
+    while body.endswith("."):
+        dots += 1
+        body = body[:-1]
+    if dots > 2 or body not in _VALID_RHYTHM_DENOMS:
+        return None
+
+    base = Fraction(1, int(body))
+    if dots == 1:
+        return base * Fraction(3, 2)
+    if dots == 2:
+        return base * Fraction(7, 4)
+    return base
+
+
+def _rhythm_token_kind(tok: str) -> str | None:
+    if tok.startswith("note_"):
+        return "note"
+    if tok.startswith("rest_"):
+        return "rest"
+    return None
+
+
+def extract_topk_head_candidates(
+    logits_1d: Any,
+    inv_vocab: dict[int, str],
+    *,
+    top_k: int = 6,
+    min_prob: float = 0.008,
+) -> list[tuple[str, float, float]]:
+    """Return top K (token, prob, log_prob) candidates from a 1D logit vector."""
+    import numpy as np
+
+    z = np.asarray(logits_1d, dtype=np.float64).reshape(-1)
+    if z.size == 0 or top_k <= 0:
+        return []
+
+    z_max = float(np.max(z))
+    exp_z = np.exp(z - z_max)
+    probs = exp_z / float(np.sum(exp_z))
+    log_probs = np.log(probs + 1e-12)
+
+    k = min(int(top_k), int(z.size))
+    top_idxs = np.argpartition(z, -k)[-k:]
+    top_idxs = top_idxs[np.argsort(z[top_idxs])[::-1]]
+
+    out: list[tuple[str, float, float]] = []
+    for rank, raw_idx in enumerate(top_idxs):
+        idx = int(raw_idx)
+        p = float(probs[idx])
+        if rank > 0 and p < min_prob:
+            continue
+        tok = inv_vocab.get(idx, str(idx))
+        out.append((tok, p, float(log_probs[idx])))
+    return out
+
+
+def solve_measure_rhythm_viterbi(
+    slots: list[list[tuple[str, Fraction, float, float]]],
+    expected_whole: Fraction,
+    *,
+    max_changes: int = 2,
+    change_penalty: float = 0.15,
+    max_total_cost: float = 5.5,
+) -> list[tuple[int, str, float, float]] | None:
+    """Find the lowest cost rhythm edit sequence summing exactly to expected_whole.
+
+    Each slot holds candidates (token, dur_whole, prob, log_prob) with greedy choice at index 0.
+    Returns [(slot_idx, new_tok, new_prob, delta_logp), ...] or None if already valid or no
+    low cost path exists.
+    """
+    if not slots or expected_whole <= 0 or max_changes <= 0:
+        return None
+    if any(not slot for slot in slots):
+        return None
+
+    greedy_sum = sum((slot[0][1] for slot in slots), Fraction(0))
+    if greedy_sum == expected_whole:
+        return None
+
+    # State: (cur_dur, changes) -> (min_cost, tuple of edits)
+    states: dict[tuple[Fraction, int], tuple[float, tuple[tuple[int, str, float, float], ...]]] = {
+        (Fraction(0), 0): (0.0, ())
+    }
+
+    for slot_idx, cands in enumerate(slots):
+        greedy_tok, _greedy_dur, _greedy_prob, greedy_logp = cands[0]
+        next_states: dict[tuple[Fraction, int], tuple[float, tuple[tuple[int, str, float, float], ...]]] = {}
+        for (cur_dur, changes), (cost, edits) in states.items():
+            for tok, dur, prob, logp in cands:
+                is_change = tok != greedy_tok
+                new_changes = changes + (1 if is_change else 0)
+                if new_changes > max_changes:
+                    continue
+                new_dur = cur_dur + dur
+                if new_dur > expected_whole:
+                    continue
+                if is_change:
+                    delta_logp = max(0.0, greedy_logp - logp)
+                    new_cost = cost + delta_logp + change_penalty
+                else:
+                    delta_logp = 0.0
+                    new_cost = cost
+                if new_cost > max_total_cost:
+                    continue
+                key = (new_dur, new_changes)
+                prev = next_states.get(key)
+                if prev is None or new_cost < prev[0]:
+                    new_edits = edits + ((slot_idx, tok, prob, delta_logp),) if is_change else edits
+                    next_states[key] = (new_cost, new_edits)
+        if not next_states:
+            return None
+        states = next_states
+
+    best: tuple[float, int, tuple[tuple[int, str, float, float], ...]] | None = None
+    for (dur, changes), (cost, edits) in states.items():
+        if dur != expected_whole or changes < 1:
+            continue
+        if best is None or (cost, changes) < (best[0], best[1]):
+            best = (cost, changes, edits)
+
+    return list(best[2]) if best is not None else None
+
+
+def _position_staff_and_primary(pos: str) -> tuple[str, bool]:
+    if pos == "lower2":
+        return ("lower", False)
+    if pos == "lower":
+        return ("lower", True)
+    if pos == "upper2":
+        return ("upper", False)
+    return ("upper", True)
+
+
+def _strip_homr_beam_from_slur(slur_val: str) -> str:
+    from homr.transformer.vocabulary import split_slur_and_beam
+
+    slur_part, _beam_part = split_slur_and_beam(slur_val or ".")
+    return slur_part or "."
+
+
+def apply_beat_constrained_decoding_to_parts(
+    staffs: list[list[Any]],
+    rhythm_candidates_by_sym_id: dict[int, list[tuple[str, float, float]]],
+    *,
+    inherited_times: list[tuple[str, str] | None] | None = None,
+    max_changes: int = 2,
+    change_penalty: float = 0.15,
+    max_total_cost: float = 5.5,
+    min_cand_prob: float = 0.008,
+) -> list[dict[str, Any]]:
+    """Repair failing measures in place using homr's own top K rhythm logits."""
+    from homr.music_xml.tokens import (
+        division_and_measure_lengths,
+        group_into_chords,
+        time_signature_length,
+        time_signature_of,
+    )
+
+    repairs: list[dict[str, Any]] = []
+
+    for part_idx, staff in enumerate(staffs):
+        if not staff:
+            continue
+        groups = group_into_chords(staff)
+        if not groups:
+            continue
+        _, seg_lengths, leading_length = division_and_measure_lengths(groups)
+        seg_idx = 0
+
+        inherited = (
+            inherited_times[part_idx]
+            if inherited_times is not None and part_idx < len(inherited_times)
+            else None
+        )
+        active_expected = time_signature_length(inherited) or leading_length
+
+        # Split groups into measures with expected lengths and boundary barline types.
+        measures: list[tuple[list[Any], Fraction, str | None, str | None]] = []
+        cur_groups: list[Any] = []
+        cur_expected = active_expected
+        prev_barline: str | None = None
+        saw_notes = False
+
+        for g in groups:
+            if g.rhythm.startswith("timeSignature"):
+                seg_len = seg_lengths[seg_idx] if seg_idx < len(seg_lengths) else cur_expected
+                beats, beat_type = time_signature_of(g.rhythm, seg_len)
+                if beat_type > 0 and beats > 0:
+                    cur_expected = Fraction(beats, beat_type)
+                    active_expected = cur_expected
+                seg_idx += 1
+                cur_groups.append(g)
+            elif g.is_barline():
+                if saw_notes:
+                    measures.append((cur_groups, cur_expected, prev_barline, g.rhythm))
+                    cur_groups = []
+                    saw_notes = False
+                prev_barline = g.rhythm
+            else:
+                if g.is_notes() or g.is_multi_rest():
+                    saw_notes = True
+                cur_groups.append(g)
+        if saw_notes and cur_groups:
+            measures.append((cur_groups, cur_expected, prev_barline, None))
+
+        if not measures:
+            continue
+
+        # Identify complementary split measure pairs across double barlines or repeats and skip them.
+        measure_max_spans: list[Fraction | None] = []
+        for m_groups, _, _, _ in measures:
+            max_end = Fraction(0)
+            has_timed = False
+            for g in m_groups:
+                if g.is_notes():
+                    for s in g.timed():
+                        has_timed = True
+                        end = g.start + s.get_duration().fraction
+                        if end > max_end:
+                            max_end = end
+            measure_max_spans.append(max_end if has_timed else None)
+
+        split_pair_indices: set[int] = set()
+        for idx_a in range(len(measures) - 1):
+            if idx_a in split_pair_indices:
+                continue
+            _, exp_a, _, right_bl_a = measures[idx_a]
+            _, exp_b, left_bl_b, _ = measures[idx_a + 1]
+            if exp_a != exp_b:
+                continue
+            if right_bl_a not in _SPLIT_BARLINE_TOKENS and left_bl_b not in _SPLIT_BARLINE_TOKENS:
+                continue
+            sp_a = measure_max_spans[idx_a]
+            sp_b = measure_max_spans[idx_a + 1]
+            if (
+                sp_a is not None
+                and sp_b is not None
+                and Fraction(0) < sp_a < exp_a
+                and Fraction(0) < sp_b < exp_a
+                and sp_a + sp_b == exp_a
+            ):
+                split_pair_indices.add(idx_a)
+                split_pair_indices.add(idx_a + 1)
+
+        total_measures = len(measures)
+        for m_idx, (m_groups, expected_whole, _left_bl, _right_bl) in enumerate(measures):
+            if m_idx in split_pair_indices or expected_whole <= 0:
+                continue
+            if any(
+                g.is_multi_rest()
+                or any(s.rhythm in ("measureRest", "rest_0") for s in g.symbols)
+                for g in m_groups
+            ):
+                continue
+
+            # Collect timed non grace symbols grouped by position -> list of (start, chord_syms).
+            pos_slot_entries: dict[str, list[tuple[Fraction, list[Any]]]] = {}
+            for g in m_groups:
+                if not g.is_notes():
+                    continue
+                by_pos: dict[str, list[Any]] = {}
+                for s in g.timed():
+                    pos = str(getattr(s, "position", ".") or ".")
+                    by_pos.setdefault(pos, []).append(s)
+                for pos, syms in by_pos.items():
+                    pos_slot_entries.setdefault(pos, []).append((g.start, syms))
+
+            if not pos_slot_entries:
+                continue
+
+            pos_sums: dict[str, Fraction] = {}
+            pos_spans: dict[str, Fraction] = {}
+            pos_uniform: dict[str, bool] = {}
+            pos_contiguous: dict[str, bool] = {}
+            for pos, slot_entries in pos_slot_entries.items():
+                total = Fraction(0)
+                max_end = Fraction(0)
+                uniform = True
+                contiguous = True
+                expected_cursor = Fraction(0)
+                for g_start, slot_syms in slot_entries:
+                    durs = {_rhythm_token_duration_whole(str(s.rhythm)) for s in slot_syms}
+                    if len(durs) != 1 or None in durs:
+                        uniform = False
+                        break
+                    d = next(iter(durs))
+                    assert d is not None
+                    if g_start != expected_cursor:
+                        contiguous = False
+                    expected_cursor = g_start + d
+                    total += d
+                    if expected_cursor > max_end:
+                        max_end = expected_cursor
+                pos_sums[pos] = total
+                pos_spans[pos] = max_end
+                pos_uniform[pos] = uniform
+                pos_contiguous[pos] = contiguous
+
+            primary_ok_by_staff: dict[str, bool] = {}
+            for pos, p_span in pos_spans.items():
+                staff_grp, is_primary = _position_staff_and_primary(pos)
+                if is_primary:
+                    primary_ok_by_staff[staff_grp] = primary_ok_by_staff.get(staff_grp, False) or (
+                        p_span == expected_whole
+                    )
+
+            for pos, slot_entries in pos_slot_entries.items():
+                if not pos_uniform.get(pos, False):
+                    continue
+                p_sum = pos_sums[pos]
+                p_span = pos_spans[pos]
+                if p_span == expected_whole:
+                    continue
+                if not pos_contiguous.get(pos, False):
+                    continue
+                staff_grp, is_primary = _position_staff_and_primary(pos)
+                if not is_primary and p_span < expected_whole and primary_ok_by_staff.get(staff_grp, False):
+                    continue
+                if m_idx in (0, total_measures - 1) and p_span < expected_whole:
+                    continue
+                # Leave complementary same staff voice swaps to Stage 1's lossless voice rebalancer.
+                has_complementary_sibling = any(
+                    other_pos != pos
+                    and _position_staff_and_primary(other_pos)[0] == staff_grp
+                    and pos_uniform.get(other_pos, False)
+                    and pos_sums[other_pos] > 0
+                    and p_sum + pos_sums[other_pos] == 2 * expected_whole
+                    for other_pos in pos_slot_entries
+                )
+                if has_complementary_sibling:
+                    continue
+
+                slots_syms = [syms for _start, syms in slot_entries]
+
+                # Build Viterbi candidate lists per slot.
+                viterbi_slots: list[list[tuple[str, Fraction, float, float]]] = []
+                for slot_syms in slots_syms:
+                    greedy_tok = str(slot_syms[0].rhythm)
+                    greedy_dur = _rhythm_token_duration_whole(greedy_tok)
+                    greedy_kind = _rhythm_token_kind(greedy_tok)
+                    if greedy_dur is None or greedy_kind is None:
+                        viterbi_slots = []
+                        break
+
+                    # Aggregate candidate probabilities/log_probs across chord tones in the slot.
+                    sym_cand_maps: list[dict[str, tuple[float, float]]] = []
+                    for sym in slot_syms:
+                        raw_cands = rhythm_candidates_by_sym_id.get(id(sym))
+                        if raw_cands:
+                            sym_cand_maps.append({t: (p, lp) for t, p, lp in raw_cands})
+
+                    if not sym_cand_maps:
+                        viterbi_slots.append([(greedy_tok, greedy_dur, 1.0, 0.0)])
+                        continue
+
+                    cand_tokens: list[str] = []
+                    seen_tok: set[str] = set()
+                    for cmap in sym_cand_maps:
+                        for t in cmap:
+                            if t not in seen_tok:
+                                seen_tok.add(t)
+                                cand_tokens.append(t)
+
+                    slot_cands: list[tuple[str, Fraction, float, float]] = []
+                    greedy_entry: tuple[str, Fraction, float, float] | None = None
+                    for tok in cand_tokens:
+                        if _rhythm_token_kind(tok) != greedy_kind:
+                            continue
+                        dur = _rhythm_token_duration_whole(tok)
+                        if dur is None:
+                            continue
+                        matches = [cmap[tok] for cmap in sym_cand_maps if tok in cmap]
+                        if not matches:
+                            continue
+                        avg_prob = sum(p for p, _ in matches) / len(matches)
+                        avg_logp = sum(lp for _, lp in matches) / len(matches)
+                        if tok == greedy_tok:
+                            greedy_entry = (tok, dur, avg_prob, avg_logp)
+                        elif avg_prob >= min_cand_prob:
+                            slot_cands.append((tok, dur, avg_prob, avg_logp))
+
+                    if greedy_entry is None:
+                        greedy_entry = (greedy_tok, greedy_dur, 1.0, 0.0)
+                    slot_cands.sort(key=lambda item: item[2], reverse=True)
+                    viterbi_slots.append([greedy_entry, *slot_cands])
+
+                if not viterbi_slots:
+                    continue
+
+                edits = solve_measure_rhythm_viterbi(
+                    viterbi_slots,
+                    expected_whole,
+                    max_changes=max_changes,
+                    change_penalty=change_penalty,
+                    max_total_cost=max_total_cost,
+                )
+                if not edits:
+                    continue
+
+                for slot_idx, new_tok, new_prob, delta_logp in edits:
+                    slot_syms = slots_syms[slot_idx]
+                    old_tok = str(slot_syms[0].rhythm)
+                    old_prob = viterbi_slots[slot_idx][0][2]
+                    new_dur = _rhythm_token_duration_whole(new_tok)
+                    for sym in slot_syms:
+                        sym.rhythm = new_tok
+                        if hasattr(sym, "_duration"):
+                            sym._duration = None
+                        if new_dur is not None and new_dur >= Fraction(1, 4):
+                            sym.slur = _strip_homr_beam_from_slur(str(getattr(sym, "slur", ".")))
+                    repairs.append({
+                        "part_index": part_idx,
+                        "measure": m_idx + 1,
+                        "position": pos,
+                        "slot_index": slot_idx,
+                        "old_rhythm": old_tok,
+                        "new_rhythm": new_tok,
+                        "old_prob": round(old_prob, 4),
+                        "new_prob": round(new_prob, 4),
+                        "delta_logp": round(delta_logp, 4),
+                    })
+
+    return repairs
 
 
 @dataclass
@@ -479,6 +924,7 @@ def run_homr_with_diagnostics(
     adaptive_slice: bool = True,
     solo_mode: bool = False,
     preprocess: bool = False,
+    beat_constrained: bool = True,
     max_slice_aspect: float = 6.8,
     min_slice_width: int = 1500,
     progress_cb: Callable[[str, int, int], None] | None = None,
@@ -499,6 +945,9 @@ def run_homr_with_diagnostics(
     # Shared state captured across decoder calls inside this invocation
     last_decoder_confs: list[SymbolConfidence] = []
     all_staff_runs: list[tuple[int, list[SymbolConfidence]]] = []
+    rhythm_candidates_by_sym_id: dict[int, list[tuple[str, float, float]]] = {}
+    all_constrained_repairs: list[dict[str, Any]] = []
+    page_inherited_times: list[tuple[str, str] | None] | None = None
     sliced_staves = 0
     total_staves = 0
     skipped_ossia = 0
@@ -506,6 +955,7 @@ def run_homr_with_diagnostics(
 
     orig_generate = homr_di.ScoreDecoder.generate
     orig_parse_staff_image = homr_sp.parse_staff_image
+    orig_generate_xml = homr_main.generate_xml
 
     def instrumented_generate(self: Any, start_tokens: Any, nonote_tokens: Any, **kwargs: Any) -> list[Any]:
         from homr.transformer.vocabulary import EncodedSymbol
@@ -581,17 +1031,21 @@ def run_homr_with_diagnostics(
             s_tok = homr_di.detokenize(slur_sample, self.inv_slur_vocab)[0]
             pos_tok = homr_di.detokenize(position_sample, self.inv_position_vocab)[0]
 
-            symbols.append(
-                EncodedSymbol(
-                    rhythm=r_tok,
-                    pitch=p_tok,
-                    lift=l_tok,
-                    articulation=a_tok,
-                    slur=s_tok,
-                    position=pos_tok,
-                    coordinates=attention,
-                )
+            sym = EncodedSymbol(
+                rhythm=r_tok,
+                pitch=p_tok,
+                lift=l_tok,
+                articulation=a_tok,
+                slur=s_tok,
+                position=pos_tok,
+                coordinates=attention,
             )
+            if beat_constrained:
+                rhythm_candidates_by_sym_id[id(sym)] = extract_topk_head_candidates(
+                    rhythmsp[:, -1, :].reshape(-1),
+                    self.inv_rhythm_vocab,
+                )
+            symbols.append(sym)
             confs.append(
                 SymbolConfidence(
                     rhythm=r_tok,
@@ -696,10 +1150,30 @@ def run_homr_with_diagnostics(
         all_staff_runs.append((index, captured))
         return result
 
+    def instrumented_generate_xml(
+        xml_args: Any,
+        result_staffs: list[list[Any]],
+        title: str,
+        inherited_times: list[tuple[str, str] | None] | None = None,
+    ) -> Any:
+        nonlocal page_inherited_times
+        eff_inherited = inherited_times if inherited_times is not None else page_inherited_times
+        if beat_constrained:
+            repairs = apply_beat_constrained_decoding_to_parts(
+                result_staffs,
+                rhythm_candidates_by_sym_id,
+                inherited_times=eff_inherited,
+            )
+            all_constrained_repairs.extend(repairs)
+        xml_el = orig_generate_xml(xml_args, result_staffs, title, eff_inherited)
+        page_inherited_times = homr_main.last_time_signatures(xml_el)
+        return xml_el
+
     collected: list[Path] = []
     with contextlib.ExitStack():
         homr_di.ScoreDecoder.generate = instrumented_generate
         homr_sp.parse_staff_image = instrumented_parse_staff_image
+        homr_main.generate_xml = instrumented_generate_xml
         try:
             import os
 
@@ -755,11 +1229,17 @@ def run_homr_with_diagnostics(
         finally:
             homr_di.ScoreDecoder.generate = orig_generate
             homr_sp.parse_staff_image = orig_parse_staff_image
+            homr_main.generate_xml = orig_generate_xml
 
     if not collected:
         raise RuntimeError(f"Instrumented homr completed without producing MusicXML in {out_dir}")
 
     report = aggregate_measure_confidence(all_staff_runs, start_measure=1)
+    report["constrained_decoding"] = {
+        "enabled": beat_constrained,
+        "repair_count": len(all_constrained_repairs),
+        "repairs": all_constrained_repairs,
+    }
     report["diagnostics"] = {
         "total_staves": total_staves,
         "sliced_staves": sliced_staves,
@@ -767,6 +1247,7 @@ def run_homr_with_diagnostics(
         "adaptive_slice": adaptive_slice,
         "solo_mode": solo_mode,
         "preprocess": preprocess,
+        "beat_constrained": beat_constrained,
     }
     conf_path = out_dir / "omr_confidence.json"
     conf_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

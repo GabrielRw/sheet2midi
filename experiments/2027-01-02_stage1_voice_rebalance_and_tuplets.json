@@ -1,0 +1,119 @@
+{
+  "experiment_id": "2027-01-02_stage1_voice_rebalance_and_tuplets",
+  "date": "2027-01-02",
+  "model_version": "sheet2midi-0.7.1-stage1-sanitize-v3",
+  "base_model": "homr-onnx-fp16w",
+  "dataset": "5 real scanned scores (11 cached raw homr pages: after-the-ball.pdf p2-4, bedelia.pdf p1-3, by-the-light-of-the-silvery-moon.pdf p3-5, Charlier Solo de Concours JPG, Brandt Concertpiece No. 2 PDF p1)",
+  "splits": {
+    "vintage_multipage_pdf": {
+      "scores": 3,
+      "pages": 9
+    },
+    "solo_brass": {
+      "scores": 2,
+      "pages": 2
+    }
+  },
+  "seed": 0,
+  "hyperparameters": {
+    "validator": "per staff primary voice detection so valid partial secondary voices on Staff 2 and higher do not raise false BEAT_SUM errors",
+    "sanitizer": "guarded sibling whole measure rest shrinking using max staff span at structural boundaries, complementary same staff voice rebalancing, secondary voice forward overflow clamping, orphan sub beam promotion (excluding hooks)",
+    "tuplet_restoration": "exact rational subset selection for homogeneous beamed tuplets (3:2, 5:4, 6:4, 7:4, 9:8, 10:8, 11:8, 12:8) with math.lcm divisions scaling capped at 360 and aligned backup adjustment"
+  },
+  "metrics": {
+    "overall": {
+      "before_v071": {
+        "total_measures": 444,
+        "failed_measures": 31,
+        "valid_beat_sum_rate": 0.9302,
+        "beat_sum_errors": 51,
+        "pitched_notes": 2092
+      },
+      "after_stage1": {
+        "total_measures": 444,
+        "failed_measures": 19,
+        "valid_beat_sum_rate": 0.9572,
+        "beat_sum_errors": 26,
+        "pitched_notes": 2092,
+        "wall_ms": 158.0
+      }
+    },
+    "vintage_pdf": {
+      "before_v071": {
+        "total_measures": 390,
+        "valid_beat_sum_rate": 0.941,
+        "beat_sum_errors": 38,
+        "pitched_notes": 1658
+      },
+      "after_stage1": {
+        "total_measures": 390,
+        "failed_measures": 13,
+        "valid_beat_sum_rate": 0.9667,
+        "beat_sum_errors": 17,
+        "pitched_notes": 1658
+      }
+    },
+    "solo_brass": {
+      "before_v071": {
+        "total_measures": 54,
+        "valid_beat_sum_rate": 0.8519,
+        "beat_sum_errors": 13,
+        "pitched_notes": 434
+      },
+      "after_stage1": {
+        "total_measures": 54,
+        "failed_measures": 6,
+        "valid_beat_sum_rate": 0.8889,
+        "beat_sum_errors": 9,
+        "pitched_notes": 434
+      }
+    },
+    "per_score_after_stage1": {
+      "after_the_ball": {
+        "measures": 168,
+        "failed_measures": 1,
+        "valid_beat_sum_rate": 0.994,
+        "beat_sum_errors": 1,
+        "pitched_notes": 478
+      },
+      "bedelia": {
+        "measures": 132,
+        "failed_measures": 3,
+        "valid_beat_sum_rate": 0.9773,
+        "beat_sum_errors": 4,
+        "pitched_notes": 637
+      },
+      "silvery_moon": {
+        "measures": 90,
+        "failed_measures": 9,
+        "valid_beat_sum_rate": 0.9,
+        "beat_sum_errors": 12,
+        "pitched_notes": 543
+      },
+      "charlier_p1": {
+        "measures": 43,
+        "failed_measures": 3,
+        "valid_beat_sum_rate": 0.9302,
+        "beat_sum_errors": 3,
+        "pitched_notes": 225
+      },
+      "brandt_p1": {
+        "measures": 11,
+        "failed_measures": 3,
+        "valid_beat_sum_rate": 0.7273,
+        "beat_sum_errors": 6,
+        "pitched_notes": 209
+      }
+    }
+  },
+  "reproduction_command": ".venv/bin/pytest -q tests/test_validator.py tests/test_musicxml_sanitize.py tests/test_homr_postprocess.py",
+  "artifacts": [
+    "src/sheet2midi/verify/validator.py",
+    "src/sheet2midi/ingest/musicxml_sanitize.py",
+    "src/sheet2midi/ingest/homr_postprocess.py",
+    "tests/test_validator.py",
+    "tests/test_musicxml_sanitize.py",
+    "tests/test_homr_postprocess.py"
+  ],
+  "notes": "Stage 1 deterministic offline upgrades raised overall rhythmic beat sum validity from 93.02 percent to 95.72 percent on the identical 11 cached raw homr pages, reducing failed measures from 31 to 19 and BEAT_SUM errors from 51 to 26 with zero dropped pitched notes and zero regressions on any score. Charlier m18 uses a backward hook beam flag rather than an unclosed begin beam, so it remains safely untouched for Stage 2 Vision repair."
+}

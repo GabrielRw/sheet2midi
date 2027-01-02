@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from fractions import Fraction
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -377,6 +378,268 @@ def restore_compound_duplets_xml(xml_str: str) -> str:
                                 break
                         t_el.insert(insert_at, tm)
                 _append_tuplet_notation(el, tup_kind)
+
+    if not any_changed:
+        return xml_str
+    return ET.tostring(root, encoding="unicode", xml_declaration=True)
+
+
+_BEAMED_TUPLET_RATIOS: dict[int, int] = {
+    3: 2,
+    5: 4,
+    6: 4,
+    7: 4,
+    9: 8,
+    10: 8,
+    11: 8,
+    12: 8,
+}
+
+_BEAMED_TUPLET_PRIORITY: dict[int, int] = {
+    3: 0,
+    6: 1,
+    5: 2,
+    9: 3,
+    10: 4,
+    7: 5,
+    11: 6,
+    12: 7,
+}
+
+
+def _find_beam_level_text(note_el: ET.Element, level: int) -> str | None:
+    lvl_s = str(level)
+    for sc in note_el:
+        if _strip_ns_tag(sc.tag) == "beam" and sc.get("number", "1") == lvl_s:
+            return (sc.text or "").strip().lower()
+    return None
+
+
+def _select_exact_tuplet_subset(
+    candidates: list[tuple[int, int, int, int, Fraction]],
+    excess_q: Fraction,
+) -> list[tuple[int, int, int, int, Fraction]] | None:
+    """Select non overlapping (start, end, actual, normal, saving_q) summing to excess_q.
+
+    Tie breaker prefers fewer tuplet groups first, then standard ratios.
+    """
+    ordered = sorted(candidates, key=lambda c: (c[0], c[1]))
+    best_solution: list[tuple[int, int, int, int, Fraction]] | None = None
+    best_rank: tuple[int, int] | None = None
+
+    def _dfs(idx: int, last_end: int, rem: Fraction, chosen: list[tuple[int, int, int, int, Fraction]]) -> None:
+        nonlocal best_solution, best_rank
+        if rem == 0:
+            rank = (len(chosen), sum(_BEAMED_TUPLET_PRIORITY.get(c[2], 99) for c in chosen))
+            if best_rank is None or rank < best_rank:
+                best_rank = rank
+                best_solution = list(chosen)
+            return
+        if idx >= len(ordered) or rem < 0:
+            return
+        # Prune if we already match or exceed the best group count.
+        if best_rank is not None and len(chosen) >= best_rank[0]:
+            return
+        for j in range(idx, len(ordered)):
+            s, e, act, norm, sav = ordered[j]
+            if s < last_end or sav > rem:
+                continue
+            chosen.append(ordered[j])
+            _dfs(j + 1, e, rem - sav, chosen)
+            chosen.pop()
+
+    _dfs(0, 0, excess_q, [])
+    return best_solution
+
+
+def restore_beamed_tuplets_xml(xml_str: str, *, max_scale: int = 360) -> str:
+    """Restore unmarked homogeneous beamed tuplets (3:2, 5:4, 6:4, 7:4, 9:8, 10:8, etc.).
+
+    Only triggers on voice runs whose written note sum strictly exceeds the active time
+    signature, and only applies edits when non overlapping beamed groups yield an exact
+    rational match to the excess duration. Rescales part divisions using math.lcm (capped
+    at max_scale) and keeps following <backup> elements aligned.
+    """
+    root = ET.fromstring(xml_str)
+    any_changed = False
+
+    for part_el in root.iter():
+        if _strip_ns_tag(part_el.tag) != "part":
+            continue
+
+        cur_num, cur_den, cur_div = 4, 4, 1
+        part_edits: list[tuple[list[tuple[ET.Element, list[ET.Element], int]], int, int, ET.Element | None]] = []
+
+        for m_el in list(part_el):
+            if _strip_ns_tag(m_el.tag) != "measure":
+                continue
+            attr = next((c for c in list(m_el) if _strip_ns_tag(c.tag) == "attributes"), None)
+            if attr is not None:
+                div_el = next((c for c in list(attr) if _strip_ns_tag(c.tag) == "divisions"), None)
+                if div_el is not None and (div_el.text or "").strip().isdigit():
+                    cur_div = max(1, int((div_el.text or "1").strip()))
+                t_el = next((c for c in list(attr) if _strip_ns_tag(c.tag) == "time"), None)
+                if t_el is not None:
+                    b_el = next((c for c in list(t_el) if _strip_ns_tag(c.tag) == "beats"), None)
+                    bt_el = next((c for c in list(t_el) if _strip_ns_tag(c.tag) == "beat-type"), None)
+                    if b_el is not None and bt_el is not None:
+                        b_raw = (b_el.text or "4").strip()
+                        bt_raw = (bt_el.text or "4").strip()
+                        try:
+                            b_sum = sum(int(tok.strip()) for tok in b_raw.split("+") if tok.strip())
+                            bt_val = int(bt_raw)
+                            if b_sum > 0 and bt_val > 0:
+                                cur_num, cur_den = b_sum, bt_val
+                        except ValueError:
+                            pass
+
+            expected_q = Fraction(cur_num * 4, cur_den)
+            # Split measure into voice runs separated by <backup>.
+            runs: list[tuple[list[ET.Element], ET.Element | None]] = []
+            cur_run: list[ET.Element] = []
+            for ch in list(m_el):
+                if _strip_ns_tag(ch.tag) == "backup":
+                    runs.append((cur_run, ch))
+                    cur_run = []
+                else:
+                    cur_run.append(ch)
+            runs.append((cur_run, None))
+
+            for run_elems, following_backup in runs:
+                entries: list[tuple[ET.Element, list[ET.Element], int, Fraction, bool, bool]] = []
+                last_entry: tuple[ET.Element, list[ET.Element], int, Fraction, bool, bool] | None = None
+                total_q = Fraction(0)
+
+                for el in run_elems:
+                    if _strip_ns_tag(el.tag) != "note":
+                        continue
+                    if any(_strip_ns_tag(sc.tag) == "grace" for sc in el):
+                        continue
+                    if any(_strip_ns_tag(sc.tag) == "chord" for sc in el):
+                        if last_entry is not None:
+                            last_entry[1].append(el)
+                        continue
+                    dur_el = next((c for c in list(el) if _strip_ns_tag(c.tag) == "duration"), None)
+                    if dur_el is None or not (dur_el.text or "").strip().isdigit():
+                        continue
+                    dur_ticks = int((dur_el.text or "0").strip())
+                    dur_q = Fraction(dur_ticks, cur_div)
+                    total_q += dur_q
+                    is_rest = any(_strip_ns_tag(sc.tag) == "rest" for sc in el)
+                    has_tm = any(_strip_ns_tag(sc.tag) == "time-modification" for sc in el)
+                    last_entry = (el, [], dur_ticks, dur_q, is_rest, has_tm)
+                    entries.append(last_entry)
+
+                excess_q = total_q - expected_q
+                if excess_q <= 0 or not entries:
+                    continue
+
+                # Extract candidate contiguous homogeneous beamed groups at beam levels 1, 2, or 3.
+                seen_spans: set[tuple[int, int]] = set()
+                candidates: list[tuple[int, int, int, int, Fraction]] = []
+                for level in (1, 2, 3):
+                    i = 0
+                    while i < len(entries):
+                        state = _find_beam_level_text(entries[i][0], level)
+                        if state != "begin":
+                            i += 1
+                            continue
+                        j = i + 1
+                        valid_span = True
+                        while j < len(entries):
+                            st_j = _find_beam_level_text(entries[j][0], level)
+                            if st_j == "continue":
+                                j += 1
+                            elif st_j == "end":
+                                j += 1
+                                break
+                            else:
+                                valid_span = False
+                                break
+                        else:
+                            valid_span = False
+
+                        if not valid_span:
+                            i += 1
+                            continue
+
+                        span_len = j - i
+                        if span_len in _BEAMED_TUPLET_RATIOS and (i, j) not in seen_spans:
+                            group = entries[i:j]
+                            u_q = group[0][3]
+                            normal = _BEAMED_TUPLET_RATIOS[span_len]
+                            homogeneous = (
+                                u_q > 0
+                                and all(not e[4] and not e[5] and e[3] == u_q for e in group)
+                                and normal * u_q <= Fraction(2)
+                            )
+                            if homogeneous:
+                                saving_q = Fraction(span_len - normal) * u_q
+                                if Fraction(0) < saving_q <= excess_q:
+                                    seen_spans.add((i, j))
+                                    candidates.append((i, j, span_len, normal, saving_q))
+                        i = j
+
+                if not candidates:
+                    continue
+
+                chosen = _select_exact_tuplet_subset(candidates, excess_q)
+                if not chosen:
+                    continue
+
+                for s, e, act, norm, _sav in chosen:
+                    group_notes = [(entries[k][0], entries[k][1], entries[k][2]) for k in range(s, e)]
+                    part_edits.append((group_notes, act, norm, following_backup))
+
+        if not part_edits:
+            continue
+
+        # Compute exact integer LCM scale factor required across the part.
+        lcm_scale = 1
+        for group_notes, act, norm, _fb in part_edits:
+            for _el, _chords, old_ticks in group_notes:
+                need = Fraction(old_ticks * norm, act).denominator
+                lcm_scale = math.lcm(lcm_scale, need)
+        if lcm_scale > max_scale:
+            continue
+
+        any_changed = True
+        if lcm_scale != 1:
+            for el in part_el.iter():
+                tag = _strip_ns_tag(el.tag)
+                if tag in ("divisions", "duration", "offset") and (el.text or "").strip().isdigit():
+                    el.text = str(int((el.text or "0").strip()) * lcm_scale)
+
+        for group_notes, act, norm, following_backup in part_edits:
+            saved_ticks = 0
+            for idx, (el, chords, old_ticks) in enumerate(group_notes):
+                scaled_old = old_ticks * lcm_scale
+                new_ticks = (scaled_old * norm) // act
+                saved_ticks += scaled_old - new_ticks
+                for t_el in [el, *chords]:
+                    d_el = next((c for c in list(t_el) if _strip_ns_tag(c.tag) == "duration"), None)
+                    if d_el is not None:
+                        d_el.text = str(new_ticks)
+                    if not any(_strip_ns_tag(sc.tag) == "time-modification" for sc in t_el):
+                        tm = ET.Element("time-modification")
+                        ET.SubElement(tm, "actual-notes").text = str(act)
+                        ET.SubElement(tm, "normal-notes").text = str(norm)
+                        insert_at = len(list(t_el))
+                        for c_i, child in enumerate(list(t_el)):
+                            if _strip_ns_tag(child.tag) == "type":
+                                insert_at = c_i + 1
+                                break
+                        t_el.insert(insert_at, tm)
+                if idx == 0:
+                    _append_tuplet_notation(el, "start")
+                elif idx == len(group_notes) - 1:
+                    _append_tuplet_notation(el, "stop")
+
+            if following_backup is not None and saved_ticks > 0:
+                bd_el = next((c for c in list(following_backup) if _strip_ns_tag(c.tag) == "duration"), None)
+                if bd_el is not None and (bd_el.text or "").strip().isdigit():
+                    old_b = int((bd_el.text or "0").strip())
+                    bd_el.text = str(max(0, old_b - saved_ticks))
 
     if not any_changed:
         return xml_str

@@ -231,6 +231,72 @@ class TestValidator(unittest.TestCase):
         self.assertFalse(rep2.ok)
         self.assertEqual(len([e for e in rep2.errors if e.code == "BEAT_SUM"]), 2)
 
+    def test_staff2_partial_secondary_voice_allowed_when_primary_full(self) -> None:
+        score = ScoreIR(
+            title="Staff 2 Secondary Voice",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Piano",
+                    instrument="piano",
+                    measures=[
+                        Measure(
+                            1,
+                            time_signature=TimeSignature(4, 4),
+                            events=[
+                                NoteEvent("a", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("C5")]),
+                                NoteEvent("b", "5", 2, Fraction(0), Fraction(4), [Pitch.from_name("C3")]),
+                                NoteEvent("c", "6", 2, Fraction(0), Fraction(2), [Pitch.from_name("G3")]),
+                            ],
+                        )
+                    ],
+                )
+            ],
+        )
+        rep = validate_score(score)
+        self.assertTrue(rep.ok)
+        self.assertEqual([e for e in rep.errors if e.code == "BEAT_SUM"], [])
+
+    def test_staff2_short_primary_voice_still_errors(self) -> None:
+        score = ScoreIR(
+            title="Staff 2 Short Primary",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Piano",
+                    instrument="piano",
+                    measures=[
+                        Measure(
+                            1,
+                            time_signature=TimeSignature(4, 4),
+                            events=[
+                                NoteEvent("a", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("C5")]),
+                            ],
+                        ),
+                        Measure(
+                            2,
+                            events=[
+                                NoteEvent("b", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("D5")]),
+                                NoteEvent("c", "5", 2, Fraction(0), Fraction(2), [Pitch.from_name("C3")]),
+                            ],
+                        ),
+                        Measure(
+                            3,
+                            events=[
+                                NoteEvent("d", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("E5")]),
+                                NoteEvent("e", "5", 2, Fraction(0), Fraction(4), [Pitch.from_name("C3")]),
+                            ],
+                        ),
+                    ],
+                )
+            ],
+        )
+        rep = validate_score(score)
+        self.assertFalse(rep.ok)
+        beat_errs = [e for e in rep.errors if e.code == "BEAT_SUM"]
+        self.assertEqual(len(beat_errs), 1)
+        self.assertIn("voice 5 staff 2", beat_errs[0].message)
+
 
 if __name__ == "__main__":
     unittest.main()
