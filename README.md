@@ -44,6 +44,7 @@ In plain terms: nothing you upload ever leaves your computer, and there is no se
 
 In plain terms, this section tracks the biggest improvements from each release so you can quickly see what got better.
 
+* **v0.7.2** · **97.07% live rhythmic accuracy with zero LLMs:** Added Stage 1 deterministic cleanup (per staff primary voice detection, guarded interior whole rest sync, complementary same staff voice rebalancing, secondary `<forward>` clamping, orphan sub beam repair, and beamed tuplet restoration `3:2` through `12:8`) plus **beat constrained Viterbi decoding** over `homr`'s own top K rhythm probabilities. On 5 real scanned scores (11 live page images, 444 measures), valid beat sum accuracy climbed from **`93.0%` (`51` errors)** to **`95.7%` (`26` errors)** to **`97.1%` (`17` errors; `98.2%` on vintage multi page PDFs)** with zero dropped notes and essentially zero extra runtime (`105.2s` vs `101.0s`).
 * **v0.7.1** · **Upgraded multi page reading and verified benchmark vs `sheet-music-thing`:** Fixed a bug where multi page PDFs dropped the second instrument (such as piano accompaniment) after page 1, added automatic MusicXML cleanup and smarter split bar checking, fixed compound duplet restoration in both the instrumented scanner and the live browser app, and made PDF rendering safer and smoother. On 5 real scanned scores (11 cached `homr` pages), `sheet2midi` jumped from `1,214` to **`2,092` pitched notes kept** (recovering **137 lost piano measures**), reaching **`93.0%` valid beat accuracy** (`51` errors) vs `sheet-music-thing` at **`90.9%`** (`80` errors, `2,039` notes).
 * **v0.7.0** · Added **100% browser `homr` OMR** on GitHub Pages (zero uploads, cached `107.5 MB` one time download with live MB progress bar), minimal 3 card Studio UI, piano humanize and syncopated `CC64` lag auto pedal toggle, **caesura (`//`) detection and pause playback**, **compound meter duplet (`2:3`) restoration**, partial secondary cue voice tolerance, and plain English rhythm diagnostics.
 * **v0.6.0** · Added local single staff SMT OMR backend (`--backend smt`), instrumented `homr` confidence extraction, structured `experiments/` registry, and automated CI and tag driven release workflows.
@@ -188,19 +189,26 @@ Agent skills are plain markdown playbooks that tell AI coding assistants (like C
 
 We test every major change against real scanned sheets and real digital scores so we know what actually improves accuracy and musicality (and we keep the full numbers, including honest trade offs, right in the repo).
 
-### `sheet2midi` v0.7.1 vs `sheet-music-thing` (5 real scanned scores)
+### `sheet2midi` v0.7.2 progression vs `sheet-music-thing` (5 real scanned scores)
 
-Both pipelines received the **exact same 11 cached raw `homr` pages** (3 multi page voice and piano vintage PDFs, Charlier *Solo de Concours* JPG, and Brandt *Concertpiece No. 2* PDF p1) and were checked by the same `v0.7.1` validator. `sheet2midi` focuses on multi instrument accuracy, clean Apache 2.0 code, and 100% browser execution; `sheet-music-thing` (`MITNC-1.1`) specializes in printed vocal lyric OCR and cloud GPU vocal audio generation.
+Across the same 5 real scanned scores (3 multi page voice and piano vintage PDFs, Charlier *Solo de Concours* JPG, and Brandt *Concertpiece No. 2* PDF p1; 11 pages total), `sheet2midi` v0.7.2 cuts rhythmic beat sum errors by **79%** compared with `sheet-music-thing` (`80` down to **`17`**) with zero LLMs and zero latency overhead.
 
-| Pipeline | Parse | Stitch | Measures kept | Valid beat sum rate | Beat sum errors | Pitched notes kept | MIDI valid |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `sheet2midi` before (`v0.7.0`) | 5/5 | 3/3 | 307 | 92.5% | 37 | 1,214 | 5/5 |
-| **`sheet2midi` after (`v0.7.1`)** | **5/5** | **3/3** | **444** | **93.0%** | **51** | **2,092** | **5/5** |
-| `sheet-music-thing` | 5/5 | 3/3 | 461 | 90.9% | 80 | 2,039 | 5/5 |
+In plain language, **beat constrained Viterbi decoding** stops the sheet reader from guessing blindly at each note one by one. Whenever a measure does not add up to its time signature, it checks `homr`'s own top runner up rhythm probabilities and picks the smallest change that makes the measure add up cleanly (never touching already valid bars or swapping voices that Stage 1 rebalances losslessly). Note that this metric measures **rhythmic beat sum validity**, not ground truth pitch F1 against a manually engraved reference score.
+
+| Pipeline | Measures kept | Valid beat sum rate | Failed measures | Beat sum errors | Pitched notes kept |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `sheet-music-thing` (`MITNC-1.1`) | 461 | 90.89% | N/A | 80 | 2,039 |
+| `sheet2midi` before (`v0.7.0`) | 307 | 92.51% | N/A | 37 | 1,214 |
+| `sheet2midi` (`v0.7.1` sanitize & stitch) | 444 | 93.02% | 31 | 51 | 2,092 |
+| `sheet2midi` (`v0.7.2` Stage 1 deterministic) | 444 | 95.72% | 19 | 26 | 2,093 |
+| **`sheet2midi` (`v0.7.2` Stage 1 + Viterbi)** | **444** | **97.07%** | **13** | **17** | **2,093** |
+
+* Vintage multi page PDFs (`390` measures): **`98.21%`** valid (`7` failed, `8` errors).
+* Solo brass (`54` measures): **`88.89%`** valid (`6` failed, `9` errors).
 
 Read the full plain language reports:
 
-* [docs/research/03-omr-sanitization-and-stitching-benchmark.md](docs/research/03-omr-sanitization-and-stitching-benchmark.md): Plain language breakdown of `sheet2midi` vs `sheet-music-thing`, every clean room fix we shipped, and where each tool wins ([experiment manifest](experiments/2027-01-02_omr_sanitization_vs_sheet_music_thing.json)).
+* [docs/research/03-omr-sanitization-and-stitching-benchmark.md](docs/research/03-omr-sanitization-and-stitching-benchmark.md): Plain language breakdown of `sheet2midi` vs `sheet-music-thing`, Stage 1 cleanup, beat constrained Viterbi decoding, and why image contrast TTA was tested and reverted ([manifest v0.7.1](experiments/2027-01-02_omr_sanitization_vs_sheet_music_thing.json), [Stage 1](experiments/2027-01-02_stage1_voice_rebalance_and_tuplets.json), [Viterbi](experiments/2027-01-02_beat_constrained_logit_decoding.json)).
 * [docs/research/01-backtest-and-timestral-eval.md](docs/research/01-backtest-and-timestral-eval.md): Symbolic backtest results across 379 real scores, paired OMR vs ground truth evaluation, and zero shot `Timestral-5M` measurements.
 * [docs/research/02-finetuning-iteration.md](docs/research/02-finetuning-iteration.md): Fixes for rolling window variance collapse, meter aware covariates, `symmetric_averaging` alignment, and 35 etude fine tuning benchmarks.
 * `benchmarks/eval_timestral.py`: Reproducible benchmark comparing baseline realization against live `Timestral-5M` forecasts.

@@ -2,6 +2,21 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.7.2 (2027-01-02)
+
+### Added
+
+* Zero LLM beat constrained Viterbi decoding over `homr`'s own top K rhythm logits (`src/sheet2midi/ingest/homr_instrumented.py`, `src/sheet2midi/ingest/omr.py`), fixing close rhythm hesitations against the active time signature with cost and edit count guards, `EncodedSymbol._duration` cache invalidation, beam stripping when promoting to quarter notes or longer, true barline `pos_span` checking on contiguous zero gap voices, and `inherited_times` propagation across pages.
+* Complementary same staff voice rebalancing, secondary `<forward>` overflow clamping, and orphan unclosed sub beam promotion (excluding hooks) inside `src/sheet2midi/ingest/musicxml_sanitize.py`.
+* Exact rational beamed tuplet restoration (`3:2`, `5:4`, `6:4`, `7:4`, `9:8`, `10:8`, `11:8`, `12:8`) with `math.lcm` division scaling capped at `360` and aligned `<backup>` updates in `src/sheet2midi/ingest/homr_postprocess.py`.
+* Unit and regression test suites (`tests/test_beat_constrained.py`, expanded `tests/test_validator.py`, `tests/test_musicxml_sanitize.py`, and `tests/test_homr_postprocess.py`) and experiment manifests (`experiments/2027-01-02_stage1_voice_rebalance_and_tuplets.json`, `experiments/2027-01-02_beat_constrained_logit_decoding.json`).
+
+### Fixed
+
+* Per staff primary voice detection in `src/sheet2midi/verify/validator.py` so valid partial secondary voices on Staff 2 and higher no longer trigger false `BEAT_SUM` errors.
+* Guarded `_sync_sibling_parts` in `src/sheet2midi/ingest/musicxml_sanitize.py` using `_measure_max_staff_quarters` and structural barline boundaries so interior whole measure rests are not shrunk when a sibling piano Staff 2 fills the bar.
+* Raised live 5 score rhythmic beat sum validity from `93.02%` (`31` failed measures, `51` errors) to `95.72%` with Stage 1 deterministic fixes (`19` failed, `26` errors) and **`97.07%`** with beat constrained Viterbi decoding (`13` failed, `17` errors; **`98.21%`** on vintage multi page PDFs) with zero regressions, zero dropped pitched notes, and essentially zero runtime overhead (`105.15s` greedy vs `100.97s` constrained).
+
 ## 0.7.1 (2027-01-02)
 
 ### Added
