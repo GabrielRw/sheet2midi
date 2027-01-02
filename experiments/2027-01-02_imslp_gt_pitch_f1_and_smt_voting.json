@@ -1,0 +1,70 @@
+{
+  "experiment_id": "2027-01-02_imslp_gt_pitch_f1_and_smt_voting",
+  "date": "2027-01-02",
+  "model_version": "sheet2midi-0.7.2-gt-bench-and-smt-voting",
+  "base_model": "homr-onnx-fp16w + smt_vintage_v1",
+  "dataset": "15 distinct real 19th century IMSLP scanned grand staff systems from zzsi/olimpic test split (olimpic_test.parquet) with aligned ground truth MusicXML",
+  "splits": {
+    "imslp_scanned_grand_staff": {
+      "distinct_scores": 15,
+      "systems": 15
+    }
+  },
+  "seed": 0,
+  "hyperparameters": {
+    "onset_tol_quarters": 0.03125,
+    "min_pitch_sim_graft": 0.45,
+    "homr_beat_constrained": true,
+    "smt_checkpoint": "checkpoints/smt_vintage_v1",
+    "smt_parser": "multi spine grand staff **ekern_1.0 with concatenated and spaced chord splitting and *^/*v voice tracking"
+  },
+  "metrics": {
+    "homr_v072": {
+      "samples": 15,
+      "mean_note_f1": 0.9094,
+      "mean_pitch_f1": 0.9929,
+      "mean_accidental_f1": 0.9801,
+      "mean_rhythm_f1": 0.8877,
+      "mean_pitch_bag_similarity": 0.9937,
+      "mean_pitch_sequence_similarity": 0.9465,
+      "overall_beat_sum_valid_rate": 0.9054,
+      "total_failed_measures": 7,
+      "total_pred_measures": 74,
+      "total_beat_sum_errors": 10,
+      "perfect_note_f1_1_000_scores": 8
+    },
+    "smt_vintage_v1": {
+      "samples": 15,
+      "mean_note_f1": 0.5193,
+      "mean_pitch_f1": 0.8076,
+      "mean_accidental_f1": 0.5211,
+      "mean_rhythm_f1": 0.6301,
+      "mean_pitch_bag_similarity": 0.8492,
+      "mean_pitch_sequence_similarity": 0.642,
+      "overall_beat_sum_valid_rate": 0.2564,
+      "total_failed_measures": 58,
+      "total_pred_measures": 78,
+      "total_beat_sum_errors": 107
+    },
+    "ensemble_homr_plus_smt": {
+      "samples": 15,
+      "mean_note_f1": 0.907,
+      "mean_pitch_f1": 0.9878,
+      "mean_accidental_f1": 0.9757,
+      "mean_rhythm_f1": 0.8873,
+      "overall_beat_sum_valid_rate": 0.9189,
+      "total_failed_measures": 6,
+      "total_pred_measures": 74,
+      "total_beat_sum_errors": 8,
+      "graft_events": 2
+    }
+  },
+  "reproduction_command": ".venv/bin/python benchmarks/eval_imslp_real.py --parquet /tmp/imslp_omr_bench/olimpic_test.parquet --out-dir /tmp/imslp_gt_bench_15 --limit 15 --engines all --smt-checkpoint checkpoints/smt_vintage_v1",
+  "artifacts": [
+    "src/sheet2midi/verify/omr_metrics.py",
+    "src/sheet2midi/ingest/smt_omr.py",
+    "benchmarks/eval_imslp_real.py",
+    "tests/test_omr_metrics_and_voting.py"
+  ],
+  "notes": "Breakthrough diagnostic finding: on 15 distinct real 19th century IMSLP scanned systems, homr v0.7.2 already reaches 99.29 percent Pitch F1 and 98.01 percent Accidental F1, with 8/15 scores at literally 1.000 Note F1 and 12/15 above 0.983 Note F1. Almost the entire gap to 99 percent Note F1 comes from rhythm, inferred time signature (sample 8 inferred 3/4 instead of 9/8, dropping Note F1 to 0.062 despite 0.969 Pitch F1), and multi voice assignment (sample 14 has 1.000 Pitch F1 and 1.000 Accidental F1 across 94/94 notes). Naive homr + smt_vintage_v1 grafting slightly raised beat sum validity (90.54 to 91.89 percent) while slightly lowering Pitch F1 (0.9929 to 0.9878) because smt_vintage_v1 has lower pitch/accidental F1 than homr. Solo brass check on charlier_p1 showed smt_monophonic_vintage_v1 produced 64 measures with 59 BEAT_SUM errors (172 notes) vs homr 43 measures with 3 errors (225 notes), so voting safely made 0 grafts."
+}

@@ -580,10 +580,23 @@ def restore_beamed_tuplets_xml(xml_str: str, *, max_scale: int = 360) -> str:
                                     candidates.append((i, j, span_len, normal, saving_q))
                         i = j
 
-                if not candidates:
-                    continue
-
-                chosen = _select_exact_tuplet_subset(candidates, excess_q)
+                chosen = _select_exact_tuplet_subset(candidates, excess_q) if candidates else None
+                if not chosen:
+                    # Fallback: uniform rest inclusive 3:2 triplet run matching exact 3/2 bar excess.
+                    has_forward = any(_strip_ns_tag(el.tag) == "forward" for el in run_elems)
+                    u_q = entries[0][3]
+                    pitched_count = sum(1 for e in entries if not e[4])
+                    if (
+                        not has_forward
+                        and total_q == expected_q * Fraction(3, 2)
+                        and len(entries) >= 3
+                        and len(entries) % 3 == 0
+                        and Fraction(0) < u_q <= Fraction(1, 2)
+                        and all(not e[5] and e[3] == u_q for e in entries)
+                        and pitched_count * 3 >= len(entries) * 2
+                        and any(_find_beam_level_text(e[0], 1) is not None for e in entries)
+                    ):
+                        chosen = [(k, k + 3, 3, 2, u_q) for k in range(0, len(entries), 3)]
                 if not chosen:
                     continue
 

@@ -45,6 +45,12 @@ _COMPOUND_METERS = frozenset({
     (12, 16),
 })
 
+_SIMPLE_TO_COMPOUND_TRIPLET_METER: dict[tuple[int, int], tuple[int, int]] = {
+    (2, 4): (6, 8),
+    (3, 4): (9, 8),
+    (4, 4): (12, 8),
+}
+
 _CANONICAL_METERS_BY_QUARTERS: dict[Fraction, tuple[int, int]] = {
     Fraction(3, 2): (3, 8),
     Fraction(2): (2, 4),
@@ -556,6 +562,349 @@ def _set_whole_measure_rest_ticks(measure: ET.Element, ticks: int) -> None:
             d_el = _find_child(ch, "duration")
             if d_el is not None:
                 d_el.text = str(ticks)
+
+
+def _is_triplet_3_2(note_el: ET.Element) -> bool:
+    tm_el = _find_child(note_el, "time-modification")
+    if tm_el is None:
+        return False
+    act = _parse_int(_child_text(tm_el, "actual-notes"))
+    norm = _parse_int(_child_text(tm_el, "normal-notes"))
+    return act == 3 and norm == 2
+
+
+def _strip_triplet_markup(note_el: ET.Element) -> None:
+    for tm_el in list(_find_children(note_el, "time-modification")):
+        note_el.remove(tm_el)
+    for nots in list(_find_children(note_el, "notations")):
+        for tup in list(_find_children(nots, "tuplet")):
+            nots.remove(tup)
+        if len(nots) == 0:
+            note_el.remove(nots)
+
+
+def _split_measure_runs(measure: ET.Element) -> list[tuple[list[ET.Element], ET.Element | None]]:
+    runs: list[tuple[list[ET.Element], ET.Element | None]] = []
+    cur_run: list[ET.Element] = []
+    for ch in list(measure):
+        if _strip_ns(ch.tag) == "backup":
+            runs.append((cur_run, ch))
+            cur_run = []
+        else:
+            cur_run.append(ch)
+    runs.append((cur_run, None))
+    return runs
+
+
+def _scale_part_ticks(part: ET.Element, scale: int) -> None:
+    if scale <= 1:
+        return
+    for el in part.iter():
+        tag = _strip_ns(el.tag)
+        if tag in ("divisions", "duration", "offset"):
+            val = _parse_int(el.text)
+            if val is not None:
+                el.text = str(val * scale)
+
+
+def _repair_false_compound_triplet_meter(root: ET.Element) -> None:
+    """Undo system wide false 3:2 triplet compression when compound meter was misread as simple.
+
+    When a page lacks a printed time signature, OMR can falsely label compound eighth note
+    groups (9/8, 6/8, 12/8) as 3:2 triplets and infer a simple meter (3/4, 2/4, 4/4). Voices
+    containing untupleted notes then exceed the guessed simple bar while matching the true
+    compound bar exactly once the spurious 3:2 modifications are removed.
+    """
+    parts = _find_children(root, "part")
+    if not parts:
+        return
+
+    declared_time: tuple[int, int] | None = None
+    for part in parts:
+        ms = _find_children(part, "measure")
+        if not ms:
+            continue
+        attr = _find_child(ms[0], "attributes")
+        if attr is not None:
+            t_el = _find_child(attr, "time")
+            if t_el is not None:
+                declared_time = _parse_time_element(t_el)
+                if declared_time is not None:
+                    break
+    if declared_time is None or declared_time not in _SIMPLE_TO_COMPOUND_TRIPLET_METER:
+        return
+
+    old_q = _measure_expected_quarters(*declared_time)
+    new_time = _SIMPLE_TO_COMPOUND_TRIPLET_METER[declared_time]
+    new_q = _measure_expected_quarters(*new_time)
+
+    segment_end_by_part: list[int] = []
+    non_rest_measures = 0
+    measures_with_tm32 = 0
+    measures_hitting_new = 0
+    total_runs = 0
+    old_valid_runs = 0
+    new_valid_runs = 0
+    broken_untupleted_rescued = 0
+
+    for part in parts:
+        ms = _find_children(part, "measure")
+        seg_end = len(ms)
+        for m_idx, m in enumerate(ms):
+            attr = _find_child(m, "attributes")
+            if m_idx > 0 and attr is not None and _find_child(attr, "time") is not None:
+                seg_end = m_idx
+                break
+        segment_end_by_part.append(seg_end)
+
+        cur_div = 1
+        for m_idx in range(seg_end):
+            m = ms[m_idx]
+            attr = _find_child(m, "attributes")
+            if attr is not None:
+                d_el = _find_child(attr, "divisions")
+                if d_el is not None:
+                    d_val = _parse_int(d_el.text)
+                    if d_val and d_val > 0:
+                        cur_div = d_val
+            if _is_whole_measure_rest_only(m):
+                continue
+
+            non_rest_measures += 1
+            m_has_tm32 = False
+            m_hits_new = False
+            for run_elems, _ in _split_measure_runs(m):
+                raw_note_q = Fraction(0)
+                fwd_q = Fraction(0)
+                untupleted_note_q = Fraction(0)
+                timed_count = 0
+                has_tm32 = False
+                has_untupleted = False
+                for el in run_elems:
+                    tag = _strip_ns(el.tag)
+                    if tag == "forward":
+                        fd = _parse_int(_child_text(el, "duration"), 0) or 0
+                        if fd > 0:
+                            fwd_q += Fraction(fd, cur_div)
+                    elif tag == "note":
+                        if _find_child(el, "grace") is not None or _find_child(el, "chord") is not None:
+                            continue
+                        dur = _parse_int(_child_text(el, "duration"), 0) or 0
+                        dur_q = Fraction(dur, cur_div)
+                        timed_count += 1
+                        raw_note_q += dur_q
+                        if _is_triplet_3_2(el):
+                            has_tm32 = True
+                            untupleted_note_q += dur_q * Fraction(3, 2)
+                        else:
+                            has_untupleted = True
+                            untupleted_note_q += dur_q
+                if timed_count == 0:
+                    continue
+                total_runs += 1
+                raw_span_q = raw_note_q + fwd_q
+                if has_tm32:
+                    m_has_tm32 = True
+                if raw_note_q == old_q or raw_span_q == old_q:
+                    old_valid_runs += 1
+                if untupleted_note_q == new_q:
+                    new_valid_runs += 1
+                    m_hits_new = True
+                if has_untupleted and raw_note_q != old_q and raw_span_q != old_q and untupleted_note_q == new_q:
+                    broken_untupleted_rescued += 1
+
+            if m_has_tm32:
+                measures_with_tm32 += 1
+            if m_hits_new:
+                measures_hitting_new += 1
+
+    if not (
+        non_rest_measures >= 2
+        and total_runs >= 2
+        and measures_with_tm32 >= 2
+        and measures_hitting_new / non_rest_measures >= 0.75
+        and broken_untupleted_rescued >= 2
+        and new_valid_runs > old_valid_runs
+        and new_valid_runs / total_runs >= 0.60
+    ):
+        return
+
+    new_beats, new_type = new_time
+    for part, seg_end in zip(parts, segment_end_by_part):
+        ms = _find_children(part, "measure")
+        if not ms:
+            continue
+
+        scale = 1
+        cur_div = 1
+        for m_idx in range(seg_end):
+            m = ms[m_idx]
+            attr = _find_child(m, "attributes")
+            if attr is not None:
+                d_el = _find_child(attr, "divisions")
+                if d_el is not None:
+                    d_val = _parse_int(d_el.text)
+                    if d_val and d_val > 0:
+                        cur_div = d_val
+            scale = math.lcm(scale, (new_q * cur_div).denominator)
+            if _is_whole_measure_rest_only(m):
+                continue
+            for el in m:
+                if _strip_ns(el.tag) == "note" and _is_triplet_3_2(el):
+                    dur = _parse_int(_child_text(el, "duration"), 0) or 0
+                    scale = math.lcm(scale, Fraction(dur * 3, 2).denominator)
+
+        if scale > 1:
+            _scale_part_ticks(part, scale)
+
+        first_attr = _find_child(ms[0], "attributes")
+        if first_attr is not None:
+            t_el = _find_child(first_attr, "time")
+            if t_el is not None:
+                b_el = _find_child(t_el, "beats")
+                bt_el = _find_child(t_el, "beat-type")
+                if b_el is not None and bt_el is not None:
+                    b_el.text = str(new_beats)
+                    bt_el.text = str(new_type)
+                    if "symbol" in t_el.attrib:
+                        del t_el.attrib["symbol"]
+
+        cur_div = 1
+        for m_idx in range(seg_end):
+            m = ms[m_idx]
+            attr = _find_child(m, "attributes")
+            if attr is not None:
+                d_el = _find_child(attr, "divisions")
+                if d_el is not None:
+                    d_val = _parse_int(d_el.text)
+                    if d_val and d_val > 0:
+                        cur_div = d_val
+            if _is_whole_measure_rest_only(m):
+                target_ticks = new_q * cur_div
+                if target_ticks.denominator == 1:
+                    _set_whole_measure_rest_ticks(m, int(target_ticks))
+                continue
+
+            for run_elems, following_backup in _split_measure_runs(m):
+                added_ticks = 0
+                for el in run_elems:
+                    if _strip_ns(el.tag) != "note" or not _is_triplet_3_2(el):
+                        continue
+                    is_main = _find_child(el, "grace") is None and _find_child(el, "chord") is None
+                    d_el = _find_child(el, "duration")
+                    if d_el is not None:
+                        old_d = _parse_int(d_el.text, 0) or 0
+                        new_d = (old_d * 3) // 2
+                        d_el.text = str(new_d)
+                        if is_main:
+                            added_ticks += new_d - old_d
+                    _strip_triplet_markup(el)
+                if following_backup is not None and added_ticks > 0:
+                    bd_el = _find_child(following_backup, "duration")
+                    if bd_el is not None:
+                        old_b = _parse_int(bd_el.text, 0) or 0
+                        bd_el.text = str(old_b + added_ticks)
+
+
+def _repair_spurious_voice_triplets_in_part(part: ET.Element) -> None:
+    """Undo spurious whole voice 3:2 triplet compression when removing it matches the bar exactly."""
+    cur_div = 1
+    cur_time = (4, 4)
+    qualifying: list[tuple[ET.Element, list[tuple[ET.Element, list[ET.Element], int]], list[ET.Element], ET.Element | None]] = []
+
+    for m in _find_children(part, "measure"):
+        attr = _find_child(m, "attributes")
+        if attr is not None:
+            d_el = _find_child(attr, "divisions")
+            if d_el is not None:
+                d_val = _parse_int(d_el.text)
+                if d_val and d_val > 0:
+                    cur_div = d_val
+            t_el = _find_child(attr, "time")
+            if t_el is not None:
+                parsed_t = _parse_time_element(t_el)
+                if parsed_t is not None:
+                    cur_time = parsed_t
+
+        expected_frac = _measure_expected_quarters(*cur_time) * cur_div
+        if expected_frac.denominator != 1:
+            continue
+        expected_ticks = int(expected_frac)
+        if expected_ticks <= 0:
+            continue
+
+        for run_elems, following_backup in _split_measure_runs(m):
+            main_entries: list[tuple[ET.Element, list[ET.Element], int]] = []
+            fwd_elems: list[ET.Element] = []
+            note_ticks = 0
+            fwd_ticks = 0
+            last_entry: tuple[ET.Element, list[ET.Element], int] | None = None
+            for el in run_elems:
+                tag = _strip_ns(el.tag)
+                if tag == "forward":
+                    dur = _parse_int(_child_text(el, "duration"), 0) or 0
+                    if dur > 0:
+                        fwd_ticks += dur
+                        fwd_elems.append(el)
+                elif tag == "note":
+                    if _find_child(el, "grace") is not None:
+                        continue
+                    if _find_child(el, "chord") is not None:
+                        if last_entry is not None:
+                            last_entry[1].append(el)
+                        continue
+                    dur = _parse_int(_child_text(el, "duration"), 0) or 0
+                    note_ticks += dur
+                    last_entry = (el, [], dur)
+                    main_entries.append(last_entry)
+
+            if len(main_entries) < 2:
+                continue
+            if not all(_is_triplet_3_2(me[0]) for me in main_entries):
+                continue
+            if note_ticks == expected_ticks or (note_ticks + fwd_ticks) == expected_ticks:
+                continue
+            if note_ticks * 3 != expected_ticks * 2:
+                continue
+            qualifying.append((m, main_entries, fwd_elems, following_backup))
+
+    if not qualifying:
+        return
+
+    needs_double = any(
+        dur % 2 != 0
+        for _m, main_entries, _fwds, _bk in qualifying
+        for _el, _chords, dur in main_entries
+    )
+    if needs_double:
+        _scale_part_ticks(part, 2)
+
+    for m, main_entries, fwd_elems, following_backup in qualifying:
+        added_ticks = 0
+        removed_fwd_ticks = 0
+        for main_el, chords, _ in main_entries:
+            d_el = _find_child(main_el, "duration")
+            old_d = _parse_int(d_el.text if d_el is not None else None, 0) or 0
+            new_d = (old_d * 3) // 2
+            added_ticks += new_d - old_d
+            for t_el in [main_el, *chords]:
+                td_el = _find_child(t_el, "duration")
+                if td_el is not None:
+                    td_el.text = str(new_d)
+                _strip_triplet_markup(t_el)
+        for fe in fwd_elems:
+            removed_fwd_ticks += _parse_int(_child_text(fe, "duration"), 0) or 0
+            if fe in list(m):
+                m.remove(fe)
+        if following_backup is not None:
+            bd_el = _find_child(following_backup, "duration")
+            if bd_el is not None:
+                old_b = _parse_int(bd_el.text, 0) or 0
+                new_b = max(0, old_b + added_ticks - removed_fwd_ticks)
+                if new_b == 0:
+                    m.remove(following_backup)
+                else:
+                    bd_el.text = str(new_b)
 
 
 def _sync_sibling_parts(root: ET.Element) -> None:
@@ -1211,8 +1560,12 @@ def _rebalance_same_staff_voices_in_part(part: ET.Element) -> None:
             m.append(el)
 
 
-def _clamp_secondary_voice_forward_overflow_in_part(part: ET.Element) -> None:
-    """Trim overflowing <forward> padding inside secondary voices without altering note durations."""
+def _clamp_voice_forward_overflow_in_part(part: ET.Element) -> None:
+    """Trim overflowing <forward> padding inside any voice run without altering note durations.
+
+    Interior <forward> elements occurring after the first timed note are trimmed first so that
+    leading voice entry offsets are preserved whenever possible.
+    """
     cur_div = 1
     cur_time = (4, 4)
     for m in _find_children(part, "measure"):
@@ -1236,49 +1589,29 @@ def _clamp_secondary_voice_forward_overflow_in_part(part: ET.Element) -> None:
         if expected_ticks <= 0:
             continue
 
-        # Identify primary voice per staff in this measure.
-        staff_voices: dict[str, set[str]] = {}
-        for ch in m:
-            if _strip_ns(ch.tag) == "note":
-                v = (_child_text(ch, "voice") or "1").strip()
-                s = (_child_text(ch, "staff") or "1").strip()
-                staff_voices.setdefault(s, set()).add(v)
-        primary_by_staff = {s: _primary_voice_id(vs) for s, vs in staff_voices.items()}
-
-        runs: list[tuple[list[ET.Element], ET.Element | None]] = []
-        cur_run: list[ET.Element] = []
-        for ch in list(m):
-            if _strip_ns(ch.tag) == "backup":
-                runs.append((cur_run, ch))
-                cur_run = []
-            else:
-                cur_run.append(ch)
-        runs.append((cur_run, None))
-
-        for run_elems, following_backup in runs:
+        for run_elems, following_backup in _split_measure_runs(m):
             note_ticks = 0
             fwd_ticks = 0
-            fwd_elems: list[ET.Element] = []
-            vs_counts: Counter[tuple[str, str]] = Counter()
+            seen_timed_note = False
+            leading_fwds: list[ET.Element] = []
+            interior_fwds: list[ET.Element] = []
             for el in run_elems:
                 tag = _strip_ns(el.tag)
                 if tag == "note":
-                    v = (_child_text(el, "voice") or "1").strip()
-                    s = (_child_text(el, "staff") or "1").strip()
-                    vs_counts[(v, s)] += 1
                     if _find_child(el, "grace") is not None or _find_child(el, "chord") is not None:
                         continue
+                    seen_timed_note = True
                     note_ticks += _parse_int(_child_text(el, "duration"), 0) or 0
                 elif tag == "forward":
                     dur = _parse_int(_child_text(el, "duration"), 0) or 0
                     if dur > 0:
                         fwd_ticks += dur
-                        fwd_elems.append(el)
+                        if seen_timed_note:
+                            interior_fwds.append(el)
+                        else:
+                            leading_fwds.append(el)
 
-            if not vs_counts or fwd_ticks <= 0:
-                continue
-            run_v, run_s = vs_counts.most_common(1)[0][0]
-            if primary_by_staff.get(run_s) == run_v:
+            if note_ticks <= 0 or fwd_ticks <= 0:
                 continue
             span = note_ticks + fwd_ticks
             if note_ticks <= expected_ticks and span > expected_ticks:
@@ -1286,7 +1619,7 @@ def _clamp_secondary_voice_forward_overflow_in_part(part: ET.Element) -> None:
                 if overflow > fwd_ticks:
                     continue
                 remaining = overflow
-                for fe in fwd_elems:
+                for fe in interior_fwds + leading_fwds:
                     if remaining <= 0:
                         break
                     fd_el = _find_child(fe, "duration")
@@ -1309,6 +1642,11 @@ def _clamp_secondary_voice_forward_overflow_in_part(part: ET.Element) -> None:
                             m.remove(following_backup)
                         else:
                             bd_el.text = str(new_b)
+
+
+def _clamp_secondary_voice_forward_overflow_in_part(part: ET.Element) -> None:
+    """Backward compatible alias for _clamp_voice_forward_overflow_in_part."""
+    _clamp_voice_forward_overflow_in_part(part)
 
 
 def _repair_orphan_subbeam_notes_in_part(part: ET.Element) -> None:
@@ -1484,12 +1822,14 @@ def sanitize_musicxml_tree(root: ET.Element) -> ET.Element:
         _deduplicate_volta_starts(part)
 
     _repair_broken_opening_time(root)
+    _repair_false_compound_triplet_meter(root)
     _sync_sibling_parts(root)
 
     for part in _find_children(root, "part"):
         _repair_spurious_forwards_in_part(part)
+        _repair_spurious_voice_triplets_in_part(part)
         _rebalance_same_staff_voices_in_part(part)
-        _clamp_secondary_voice_forward_overflow_in_part(part)
+        _clamp_voice_forward_overflow_in_part(part)
         _repair_orphan_subbeam_notes_in_part(part)
         for idx, m in enumerate(_find_children(part, "measure"), start=1):
             m.set("number", str(idx))
@@ -1515,7 +1855,7 @@ def postprocess_homr_musicxml(xml_str: str) -> str:
         root = ET.fromstring(with_tuplets)
         for part in _find_children(root, "part"):
             _repair_spurious_forwards_in_part(part)
-            _clamp_secondary_voice_forward_overflow_in_part(part)
+            _clamp_voice_forward_overflow_in_part(part)
         return ET.tostring(root, encoding="unicode", xml_declaration=True)
     return with_tuplets
 

@@ -1,0 +1,99 @@
+{
+  "experiment_id": "2027-01-02_deterministic_compound_and_triplet_repairs",
+  "date": "2027-01-02",
+  "model_version": "sheet2midi-0.7.2-compound-and-triplet-repairs",
+  "base_model": "homr-onnx-fp16w + beat_constrained Viterbi + sanitize_v4",
+  "dataset": "15 distinct real 19th century IMSLP scanned grand staff systems from zzsi/olimpic test split (olimpic_test.parquet) plus 5 real multi page and solo brass scores",
+  "splits": {
+    "imslp_scanned_grand_staff": {
+      "distinct_scores": 15,
+      "systems": 15,
+      "measures": 74
+    },
+    "five_score_live_regression_cache": {
+      "scores": [
+        "after_the_ball",
+        "bedelia",
+        "silvery_moon",
+        "charlier_p1",
+        "brandt_p1"
+      ],
+      "part_measures": 444
+    }
+  },
+  "seed": 0,
+  "hyperparameters": {
+    "homr_beat_constrained": true,
+    "adaptive_slice": false,
+    "uniform_triplet_max_unit_quarters": 0.5,
+    "uniform_triplet_min_pitched_ratio": 0.6667,
+    "compound_triplet_min_new_measure_ratio": 0.75,
+    "compound_triplet_min_new_valid_run_ratio": 0.6
+  },
+  "metrics": {
+    "imslp_15_before": {
+      "mean_note_f1": 0.9094,
+      "mean_pitch_f1": 0.9929,
+      "mean_accidental_f1": 0.9801,
+      "mean_rhythm_f1": 0.8877,
+      "mean_pitch_bag_similarity": 0.9929,
+      "mean_pitch_sequence_similarity": 0.9758,
+      "total_pred_measures": 74,
+      "total_failed_measures": 7,
+      "overall_beat_sum_valid_rate": 0.9054,
+      "total_beat_sum_errors": 10,
+      "perfect_note_f1_1_000_scores": 8
+    },
+    "imslp_15_after": {
+      "mean_note_f1": 0.9753,
+      "mean_pitch_f1": 0.9929,
+      "mean_accidental_f1": 0.9801,
+      "mean_rhythm_f1": 0.9787,
+      "mean_pitch_bag_similarity": 0.9929,
+      "mean_pitch_sequence_similarity": 0.9847,
+      "total_pred_measures": 74,
+      "total_failed_measures": 1,
+      "overall_beat_sum_valid_rate": 0.9865,
+      "total_beat_sum_errors": 3,
+      "perfect_note_f1_1_000_scores": 9
+    },
+    "five_score_cache_before": {
+      "part_measures": 444,
+      "failed_measures": 13,
+      "valid_beat_sum_rate": 0.9707,
+      "beat_sum_errors": 17
+    },
+    "five_score_cache_after": {
+      "part_measures": 444,
+      "failed_measures": 12,
+      "valid_beat_sum_rate": 0.973,
+      "beat_sum_errors": 16,
+      "fixed_measure": "brandt_p1 P1:m10"
+    },
+    "per_sample_imslp_improvements": {
+      "sample_04_6686592": {
+        "note_f1": "0.8049 to 0.9024 (+0.0975)",
+        "rhythm_f1": "0.5484 to 0.8065",
+        "beat_sum_errors": "1 to 0"
+      },
+      "sample_08_5656522": {
+        "note_f1": "0.0621 to 0.7826 (+0.7205)",
+        "rhythm_f1": "0.0990 to 0.8889",
+        "beat_sum_errors": "6 to 3"
+      },
+      "sample_14_5098713": {
+        "note_f1": "0.8298 to 1.0000 (+0.1702)",
+        "rhythm_f1": "0.6829 to 1.0000",
+        "beat_sum_errors": "3 to 0"
+      }
+    }
+  },
+  "reproduction_command": ".venv/bin/python benchmarks/eval_imslp_real.py --parquet /tmp/imslp_omr_bench/olimpic_test.parquet --limit 15 --engines homr --out-dir /tmp/imslp_gt_bench_15_v2",
+  "artifacts": [
+    "src/sheet2midi/ingest/musicxml_sanitize.py",
+    "src/sheet2midi/ingest/homr_postprocess.py",
+    "tests/test_musicxml_sanitize.py",
+    "tests/test_homr_postprocess.py"
+  ],
+  "notes": "Four zero LLM deterministic MusicXML and postprocess fixes closed most of the rhythm gap on real 19th century IMSLP ground truth scans: (1) _repair_false_compound_triplet_meter recovers compound meters such as 9/8 when homr falsely compresses eighths into 3:2 triplets and infers 3/4; (2) _repair_spurious_voice_triplets_in_part undoes bogus whole voice 3:2 compression when removing it matches the bar exactly; (3) _clamp_voice_forward_overflow_in_part clamps overflowing forwards on any voice run trimming interior forwards before leading forwards; and (4) uniform rest inclusive 3:2 triplet fallback inside restore_beamed_tuplets_xml restores triplet runs containing rests. Strict Note F1 jumped from 0.9094 to 0.9753 (+0.0659), Rhythm F1 jumped from 0.8877 to 0.9787 (+0.0910), Beat Sum Valid Rate jumped from 90.54 percent (7/74 failed, 10 errors) to 98.65 percent (1/74 failed, 3 errors), Pitch F1 stayed at 0.9929, and Accidental F1 stayed at 0.9801 with zero regressions across all 12 other IMSLP samples. Nine of 15 scores hit exact 1.0000 Note F1 and 13 of 15 hit at least 0.9825. On the five score cached raw constrained_v2 regression suite, Beat Sum Valid Rate improved from 97.07 percent (13 failed, 17 errors) to 97.30 percent (12 failed, 16 errors) by fixing brandt_p1 P1:m10 with identical note counts across all five scores."
+}

@@ -2,6 +2,19 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.7.3 (2027-01-02)
+
+### Added
+
+* Real 19th century IMSLP ground truth OMR evaluation engine and CLI benchmark (`src/sheet2midi/verify/omr_metrics.py`, `benchmarks/eval_imslp_real.py`) measuring Strict Note F1, Pitch F1, Accidental F1, Rhythm F1, Pitch Sequence Similarity, and Beat Sum Valid Rate alongside guarded `homr` plus SMT consensus measure grafting (`merge_homr_with_smt_fallback`).
+* Multi spine grand staff `**ekern_1.0` parsing and precropped system batch recognition in `src/sheet2midi/ingest/smt_omr.py`.
+* Experiment manifests for the 15 score ground truth benchmark (`experiments/2027-01-02_imslp_gt_pitch_f1_and_smt_voting.json`), the deterministic compound and triplet repairs (`experiments/2027-01-02_deterministic_compound_and_triplet_repairs.json`), and the full 100 distinct scanned IMSLP score baseline (`experiments/2027-01-02_imslp_100_score_gt_baseline.json`: Strict Note F1 `0.9271`, Pitch F1 `0.9762`, Accidental F1 `0.9541`, Rhythm F1 `0.9453`, Beat Sum Valid Rate `92.15%`, `47/100` exact `1.0000` scores).
+
+### Fixed
+
+* Four zero LLM deterministic MusicXML and postprocess repairs in `src/sheet2midi/ingest/musicxml_sanitize.py` and `src/sheet2midi/ingest/homr_postprocess.py`: false compound triplet meter recovery (`_repair_false_compound_triplet_meter`), spurious whole voice triplet reversal (`_repair_spurious_voice_triplets_in_part`), general voice `<forward>` overflow clamping (`_clamp_voice_forward_overflow_in_part`), and rest inclusive uniform `3:2` triplet fallback inside `restore_beamed_tuplets_xml`.
+* Raised 15 score real IMSLP ground truth Strict Note F1 from `0.9094` to **`0.9753`** (`+0.0659`), Rhythm F1 from `0.8877` to **`0.9787`** (`+0.0910`), and Beat Sum Valid Rate from `90.54%` (`7/74` failed, `10` errors) to **`98.65%`** (`1/74` failed, `3` errors) with zero regressions, while also improving the 5 score cached regression suite to `97.30%` (`12/444` failed).
+
 ## 0.7.2 (2027-01-02)
 
 ### Added

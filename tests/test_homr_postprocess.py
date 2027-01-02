@@ -324,6 +324,105 @@ class TestHomrPostprocess(unittest.TestCase):
         )
         self.assertEqual(restore_beamed_tuplets_xml(xml_valid), xml_valid)
 
+    def test_restore_beamed_tuplets_uniform_rest_inclusive_3_2(self) -> None:
+        def _note(step: str, dur: int, voice: str, staff: str, beam: str | None = None) -> str:
+            b_xml = f'<beam number="1">{beam}</beam>' if beam else ""
+            return (
+                f"<note><pitch><step>{step}</step><octave>5</octave></pitch>"
+                f"<duration>{dur}</duration><voice>{voice}</voice><type>eighth</type>"
+                f"<staff>{staff}</staff>{b_xml}</note>"
+            )
+
+        def _rest(dur: int, voice: str, staff: str) -> str:
+            return (
+                f"<note><rest/><duration>{dur}</duration><voice>{voice}</voice>"
+                f"<type>eighth</type><staff>{staff}</staff></note>"
+            )
+
+        # Sample 14 m1 pattern: leading eighth rest plus 8 beamed eighths in 3/4 at div=6.
+        xml_s14 = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>6</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            + _rest(3, "2", "1")
+            + _note("C", 3, "2", "1", "begin")
+            + _note("D", 3, "2", "1", "end")
+            + _note("E", 3, "2", "1", "begin")
+            + _note("F", 3, "2", "1", "continue")
+            + _note("G", 3, "2", "1", "end")
+            + _note("A", 3, "2", "1", "begin")
+            + _note("B", 3, "2", "1", "continue")
+            + _note("C", 3, "2", "1", "end")
+            + "<backup><duration>27</duration></backup>"
+            + '<note><pitch><step>C</step><octave>3</octave></pitch><duration>6</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>'
+            + '<note><pitch><step>G</step><octave>3</octave></pitch><duration>12</duration><voice>5</voice><type>half</type><staff>2</staff></note>'
+            + "</measure></part></score-partwise>"
+        )
+        out_s14 = restore_beamed_tuplets_xml(xml_s14)
+        r_s14 = ET.fromstring(out_s14)
+        self.assertEqual(len(r_s14.findall(".//time-modification")), 9)
+        self.assertEqual(r_s14.findtext(".//backup/duration"), "18")
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(out_s14)
+            tf.flush()
+            self.assertTrue(validate_score(load_musicxml(tf.name)).ok)
+
+        # Sample 4 m5 pattern: 3 beamed eighths, interior eighth rest, 5 beamed eighths in 3/4 at div=2.
+        xml_s4 = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>2</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            + _note("C", 1, "1", "1", "begin")
+            + _note("D", 1, "1", "1", "continue")
+            + _note("E", 1, "1", "1", "end")
+            + _rest(1, "1", "1")
+            + _note("F", 1, "1", "1", "begin")
+            + _note("G", 1, "1", "1", "continue")
+            + _note("A", 1, "1", "1", "continue")
+            + _note("B", 1, "1", "1", "continue")
+            + _note("C", 1, "1", "1", "end")
+            + "<backup><duration>9</duration></backup>"
+            + '<note><pitch><step>C</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>'
+            + '<note><pitch><step>G</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>'
+            + '<note><pitch><step>C</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>'
+            + "</measure></part></score-partwise>"
+        )
+        out_s4 = restore_beamed_tuplets_xml(xml_s4)
+        r_s4 = ET.fromstring(out_s4)
+        self.assertEqual(len(r_s4.findall(".//time-modification")), 9)
+        self.assertEqual(r_s4.findtext(".//backup/duration"), "18")
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(out_s4)
+            tf.flush()
+            self.assertTrue(validate_score(load_musicxml(tf.name)).ok)
+
+        # Negative guards: unbeamable quarters in 2/4 and runs with more than one third rests stay untouched.
+        xml_quarters = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Tpt</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>'
+            '<note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>'
+            '<note><pitch><step>D</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>'
+            '<note><pitch><step>E</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>'
+            "</measure></part></score-partwise>"
+        )
+        self.assertEqual(restore_beamed_tuplets_xml(xml_quarters), xml_quarters)
+
+        xml_many_rests = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Tpt</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>2</divisions><time><beats>1</beats><beat-type>4</beat-type></time></attributes>'
+            + _rest(1, "1", "1")
+            + _rest(1, "1", "1")
+            + _note("C", 1, "1", "1", "begin")
+            + "</measure></part></score-partwise>"
+        )
+        self.assertEqual(restore_beamed_tuplets_xml(xml_many_rests), xml_many_rests)
+
 
 if __name__ == "__main__":
     unittest.main()

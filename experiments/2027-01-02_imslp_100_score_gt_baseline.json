@@ -1,0 +1,209 @@
+{
+  "experiment_id": "2027-01-02_imslp_100_score_gt_baseline",
+  "date": "2027-01-02",
+  "model_version": "sheet2midi-0.7.3-imslp-100-gt-baseline",
+  "base_model": "homr-onnx-fp16w + beat_constrained Viterbi + sanitize_v4",
+  "dataset": "100 distinct real 19th century IMSLP scanned grand staff systems from zzsi/olimpic test split (olimpic_test.parquet: 2986 total rows, 1493 scanned, 1493 synthetic, 100 distinct scanned score_id values)",
+  "splits": {
+    "imslp_scanned_grand_staff": {
+      "parquet_total_rows": 2986,
+      "parquet_scanned_rows": 1493,
+      "distinct_scores": 100,
+      "systems": 100,
+      "measures": 446
+    }
+  },
+  "seed": 0,
+  "hyperparameters": {
+    "homr_beat_constrained": true,
+    "adaptive_slice": false,
+    "onset_tol_quarters": 0.03125
+  },
+  "metrics": {
+    "aggregates": {
+      "samples": 100,
+      "mean_note_f1": 0.9271,
+      "mean_pitch_f1": 0.9762,
+      "mean_accidental_f1": 0.9541,
+      "mean_rhythm_f1": 0.9453,
+      "mean_pitch_bag_similarity": 0.9829,
+      "mean_pitch_sequence_similarity": 0.97,
+      "total_pred_measures": 446,
+      "total_failed_measures": 35,
+      "overall_beat_sum_valid_rate": 0.9215,
+      "total_beat_sum_errors": 55,
+      "total_validator_errors": 59,
+      "validator_errors_by_code": {
+        "BEAT_SUM": 55,
+        "SLUR_ORDER": 4
+      },
+      "total_validator_warnings": 164
+    },
+    "threshold_counts": {
+      "perfect_note_f1_1_0000": 47,
+      "note_f1_ge_0_98": 60,
+      "note_f1_ge_0_95": 77,
+      "perfect_pitch_f1_1_0000": 60,
+      "pitch_f1_ge_0_98": 74,
+      "zero_beat_sum_errors": 79,
+      "measure_count_mismatch": 1
+    },
+    "worst_10_scores": [
+      {
+        "index": 68,
+        "score_id": "5026306",
+        "page_system": "p4-s1",
+        "note_f1": 0.2314,
+        "pitch_f1": 0.9587,
+        "accidental_f1": 0.8571,
+        "rhythm_f1": 0.5714,
+        "beat_sum_errors": 3,
+        "root_cause": "9/8 inferred as 4/4 plus triplets (44 shifted notes), 2 ledger errors, 1 dropped note"
+      },
+      {
+        "index": 95,
+        "score_id": "6725471",
+        "page_system": "p3-s1",
+        "note_f1": 0.3962,
+        "pitch_f1": 0.434,
+        "accidental_f1": 0.6471,
+        "rhythm_f1": 0.3158,
+        "beat_sum_errors": 1,
+        "root_cause": "spurious barline splits 7 beat cadenza into 2 measures plus upper F4 clef misread as G2"
+      },
+      {
+        "index": 85,
+        "score_id": "6984631",
+        "page_system": "p1-s4",
+        "note_f1": 0.4328,
+        "pitch_f1": 1.0,
+        "accidental_f1": 1.0,
+        "rhythm_f1": 0.4318,
+        "beat_sum_errors": 8,
+        "root_cause": "4/4 inferred as 8/4 with doubled durations (38 shifted notes; all pitches exact)"
+      },
+      {
+        "index": 28,
+        "score_id": "6548435",
+        "page_system": "p4-s1",
+        "note_f1": 0.5132,
+        "pitch_f1": 1.0,
+        "accidental_f1": 1.0,
+        "rhythm_f1": 0.6452,
+        "beat_sum_errors": 6,
+        "root_cause": "4/4 inferred as 11/8 with cross staff voice drift (37 shifted notes; all pitches exact)"
+      },
+      {
+        "index": 42,
+        "score_id": "6570310",
+        "page_system": "p3-s4",
+        "note_f1": 0.5385,
+        "pitch_f1": 0.9712,
+        "accidental_f1": 0.96,
+        "rhythm_f1": 0.4,
+        "beat_sum_errors": 0,
+        "root_cause": "4/4 inferred as 5/4 plus dropped left hand sextuplets (45 shifted notes), 3 accidental errors"
+      },
+      {
+        "index": 41,
+        "score_id": "6570255",
+        "page_system": "p3-s4",
+        "note_f1": 0.5455,
+        "pitch_f1": 0.9091,
+        "accidental_f1": 0.8276,
+        "rhythm_f1": 0.6269,
+        "beat_sum_errors": 1,
+        "root_cause": "4/4 inferred as 11/8 plus cross staff sextuplet drift (18 shifted), 4 accidental errors, 1 drop"
+      },
+      {
+        "index": 92,
+        "score_id": "6715795",
+        "page_system": "p1-s4",
+        "note_f1": 0.575,
+        "pitch_f1": 0.6,
+        "accidental_f1": 0.4,
+        "rhythm_f1": 1.0,
+        "beat_sum_errors": 0,
+        "root_cause": "8va octave shift on 13 notes (+12 semitones), 2 in staff pitch errors, 1 ledger error"
+      },
+      {
+        "index": 93,
+        "score_id": "6716614",
+        "page_system": "p1-s4",
+        "note_f1": 0.6226,
+        "pitch_f1": 0.9434,
+        "accidental_f1": 0.9545,
+        "rhythm_f1": 0.7333,
+        "beat_sum_errors": 4,
+        "root_cause": "multi voice cross staff misalignment (17 shifted notes), 2 dropped notes, 2 accidental errors"
+      },
+      {
+        "index": 97,
+        "score_id": "6725782",
+        "page_system": "p2-s4",
+        "note_f1": 0.6429,
+        "pitch_f1": 1.0,
+        "accidental_f1": 1.0,
+        "rhythm_f1": 0.5,
+        "beat_sum_errors": 0,
+        "root_cause": "cross staff 16th note multi voice onset drift (10 shifted notes; all pitches exact)"
+      },
+      {
+        "index": 40,
+        "score_id": "6570192",
+        "page_system": "p2-s4",
+        "note_f1": 0.6525,
+        "pitch_f1": 0.8511,
+        "accidental_f1": 1.0,
+        "rhythm_f1": 0.7872,
+        "beat_sum_errors": 6,
+        "root_cause": "3/4 inferred as 13/16 (14 shifted notes), 8 octave shifts, 2 ledger errors, 1 dropped note"
+      }
+    ],
+    "error_taxonomy_53_non_perfect_scores": {
+      "compound_tuplet_and_time_signature_inference": {
+        "scores": 8,
+        "shifted_notes": 208
+      },
+      "multi_voice_alignment": {
+        "scores": 20,
+        "shifted_notes": 96
+      },
+      "dropped_or_extra_noteheads": {
+        "scores": 19,
+        "dropped_notes": 16,
+        "extra_notes": 9
+      },
+      "accidental_errors": {
+        "scores": 15,
+        "note_instances": 31
+      },
+      "deep_ledger_line_pitch_errors": {
+        "scores": 11,
+        "note_instances": 16
+      },
+      "octave_8va_shift": {
+        "scores": 2,
+        "note_instances": 21
+      },
+      "in_staff_pitch_errors": {
+        "scores": 6,
+        "note_instances": 13
+      },
+      "spurious_barline_split_and_clef": {
+        "scores": 1,
+        "score_ids": [
+          "6725471"
+        ]
+      }
+    }
+  },
+  "reproduction_command": ".venv/bin/python benchmarks/eval_imslp_real.py --parquet /tmp/imslp_omr_bench/olimpic_test.parquet --limit 100 --engines homr --out-dir /tmp/imslp_gt_bench_100_v073",
+  "artifacts": [
+    "benchmarks/eval_imslp_real.py",
+    "src/sheet2midi/verify/omr_metrics.py",
+    "src/sheet2midi/ingest/musicxml_sanitize.py",
+    "src/sheet2midi/ingest/homr_postprocess.py"
+  ],
+  "notes": "Full 100 distinct scanned score IMSLP ground truth baseline recorded on commit ca5424c before Breakthrough 1. Strict Note F1 is 0.9271, Pitch F1 is 0.9762, Accidental F1 is 0.9541, Rhythm F1 is 0.9453, Pitch Sequence Similarity is 0.9700, and Beat Sum Valid Rate is 92.15 percent across 446 measures (35 failed, 55 BEAT_SUM errors, 4 SLUR_ORDER errors). Forty seven of 100 scores achieve exact 1.0000 Strict Note F1, 60 of 100 reach at least 0.98, and 79 of 100 have zero BEAT_SUM errors. The primary gap between Pitch F1 and Strict Note F1 is driven by compound, tuplet, and time signature inference on mid page systems without printed meters (8 scores, 208 shifted notes) and multi voice cross staff alignment (20 scores, 96 shifted notes), followed by accidentals (15 scores, 31 notes), dropped or extra noteheads (19 scores, 16 dropped and 9 extra), and deep ledger line pitch errors (11 scores, 16 notes)."
+}
