@@ -675,6 +675,154 @@ class TestStage1SanitizerUpgrades(unittest.TestCase):
         self.assertEqual(untouched.findall(".//note")[1].findtext("duration"), "1")
         self.assertIsNotNone(untouched.findall(".//note")[1].find("beam[@number='2']"))
 
+    def test_repair_false_compound_triplet_meter_recovers_9_8(self) -> None:
+        def _tm_note(step: str, octv: int, dur: int, typ: str, voice: str, staff: str, is_rest: bool = False) -> str:
+            body = "<rest/>" if is_rest else f"<pitch><step>{step}</step><octave>{octv}</octave></pitch>"
+            return (
+                f"<note>{body}<duration>{dur}</duration><voice>{voice}</voice><type>{typ}</type>"
+                "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
+                f"<staff>{staff}</staff><notations><tuplet type=\"start\"/></notations></note>"
+            )
+
+        bar_body = (
+            "".join(_tm_note("C", 5, 2, "eighth", "1", "1") for _ in range(2))
+            + "<forward><duration>2</duration></forward>"
+            + "".join(_tm_note("D", 5, 2, "eighth", "1", "1") for _ in range(7))
+            + "<backup><duration>20</duration></backup>"
+            + _note_xml("C", 3, 6, "quarter", "5", "2")
+            + _tm_note("C", 3, 2, "eighth", "5", "2", is_rest=True)
+            + _tm_note("E", 3, 4, "quarter", "5", "2")
+            + _tm_note("C", 3, 2, "eighth", "5", "2", is_rest=True)
+            + _tm_note("G", 3, 4, "quarter", "5", "2")
+            + _tm_note("C", 3, 2, "eighth", "5", "2", is_rest=True)
+        )
+        xml = _wrap_score(
+            '<score-part id="P1"><part-name>Piano</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1">'
+            '<attributes><divisions>6</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            + bar_body
+            + '</measure><measure number="2">'
+            + bar_body
+            + '</measure><measure number="3">'
+            + bar_body
+            + "</measure></part>",
+        )
+        sanitized = sanitize_musicxml(xml)
+        root = ET.fromstring(sanitized)
+        self.assertEqual(root.findtext(".//time/beats"), "9")
+        self.assertEqual(root.findtext(".//time/beat-type"), "8")
+        self.assertEqual(len(root.findall(".//time-modification")), 0)
+        self.assertEqual(len(root.findall(".//tuplet")), 0)
+        self.assertEqual(len(root.findall(".//forward")), 0)
+        self.assertEqual(root.findtext(".//measure[@number='1']/backup/duration"), "27")
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(sanitized)
+            tf.flush()
+            rep = validate_score(load_musicxml(tf.name))
+        self.assertTrue(rep.ok, f"Expected valid 9/8 score, got {rep.errors}")
+
+    def test_repair_false_compound_triplet_meter_preserves_genuine_3_4_triplets(self) -> None:
+        def _tm_eighth(step: str, octv: int) -> str:
+            return (
+                f"<note><pitch><step>{step}</step><octave>{octv}</octave></pitch>"
+                "<duration>2</duration><voice>1</voice><type>eighth</type>"
+                "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
+                "<staff>1</staff></note>"
+            )
+
+        bar_body = (
+            "".join(_tm_eighth("E", 5) for _ in range(9))
+            + "<backup><duration>18</duration></backup>"
+            + _note_xml("C", 3, 6, "quarter", "5", "2")
+            + _note_xml("G", 3, 6, "quarter", "5", "2")
+            + _note_xml("C", 3, 6, "quarter", "5", "2")
+        )
+        xml = _wrap_score(
+            '<score-part id="P1"><part-name>Piano</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1">'
+            '<attributes><divisions>6</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            + bar_body
+            + '</measure><measure number="2">'
+            + bar_body
+            + "</measure></part>",
+        )
+        sanitized = sanitize_musicxml(xml)
+        root = ET.fromstring(sanitized)
+        self.assertEqual(root.findtext(".//time/beats"), "3")
+        self.assertEqual(root.findtext(".//time/beat-type"), "4")
+        self.assertEqual(len(root.findall(".//time-modification")), 18)
+
+    def test_repair_spurious_voice_triplets_restores_exact_bar(self) -> None:
+        def _tm(step: str, octv: int, dur: int, typ: str, is_rest: bool = False) -> str:
+            body = "<rest/>" if is_rest else f"<pitch><step>{step}</step><octave>{octv}</octave></pitch>"
+            return (
+                f"<note>{body}<duration>{dur}</duration><voice>1</voice><type>{typ}</type>"
+                "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
+                "<staff>1</staff><notations><tuplet type=\"start\"/></notations></note>"
+            )
+
+        xml = _wrap_score(
+            '<score-part id="P1"><part-name>Piano</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1">'
+            '<attributes><divisions>6</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            + _tm("C", 5, 2, "eighth", is_rest=True)
+            + _tm("E", 5, 4, "quarter")
+            + "<forward><duration>6</duration></forward>"
+            + _tm("G", 5, 4, "quarter")
+            + "<forward><duration>6</duration></forward>"
+            + _tm("C", 5, 2, "eighth")
+            + "<backup><duration>24</duration></backup>"
+            + _note_xml("C", 3, 6, "quarter", "5", "2")
+            + _note_xml("G", 3, 6, "quarter", "5", "2")
+            + _note_xml("C", 3, 6, "quarter", "5", "2")
+            + "</measure></part>",
+        )
+        sanitized = sanitize_musicxml(xml)
+        root = ET.fromstring(sanitized)
+        self.assertEqual(len(root.findall(".//time-modification")), 0)
+        self.assertEqual(len(root.findall(".//tuplet")), 0)
+        self.assertEqual(len(root.findall(".//forward")), 0)
+        self.assertEqual(root.findtext(".//backup/duration"), "18")
+        v1_durs = [n.findtext("duration") for n in root.findall(".//note") if n.findtext("voice") == "1"]
+        self.assertEqual(v1_durs, ["3", "6", "6", "3"])
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(sanitized)
+            tf.flush()
+            rep = validate_score(load_musicxml(tf.name))
+        self.assertTrue(rep.ok, f"Expected valid bar after triplet repair, got {rep.errors}")
+
+    def test_clamp_voice_forward_overflow_trims_interior_before_leading(self) -> None:
+        xml = _wrap_score(
+            '<score-part id="P1"><part-name>Piano</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1">'
+            '<attributes><divisions>6</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            "<forward><duration>9</duration></forward>"
+            + _note_xml("E", 5, 6, "quarter", "1", "1")
+            + "<forward><duration>3</duration></forward>"
+            + _note_xml("G", 5, 6, "quarter", "1", "1")
+            + "<backup><duration>24</duration></backup>"
+            + _note_xml("C", 3, 6, "quarter", "5", "2")
+            + _note_xml("G", 3, 12, "half", "5", "2")
+            + "</measure></part>",
+        )
+        sanitized = sanitize_musicxml(xml)
+        root = ET.fromstring(sanitized)
+        fwds = [f.findtext("duration") for f in root.findall(".//forward")]
+        self.assertEqual(fwds, ["6"])
+        self.assertEqual(root.findtext(".//backup/duration"), "18")
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(sanitized)
+            tf.flush()
+            score = load_musicxml(tf.name)
+        rep = validate_score(score)
+        self.assertTrue(rep.ok, f"Expected valid bar after primary forward clamp, got {rep.errors}")
+        v1_onsets = [ev.onset for ev in score.parts[0].measures[0].events if ev.voice == "1"]
+        self.assertEqual(v1_onsets, [Fraction(1), Fraction(2)])
+
 
 if __name__ == "__main__":
     unittest.main()
