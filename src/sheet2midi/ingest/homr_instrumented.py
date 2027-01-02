@@ -27,6 +27,44 @@ BARLINE_TOKENS = frozenset({
 EXPLICIT_ACCIDENTALS = frozenset({"#", "##", "b", "bb", "N"})
 _VALID_RHYTHM_DENOMS = frozenset({"1", "2", "3", "4", "6", "8", "12", "16", "24", "32", "48", "64"})
 _SPLIT_BARLINE_TOKENS = frozenset({"doublebarline", "bolddoublebarline", "repeatStart", "repeatEnd", "repeatEndStart"})
+_TRIPLET_3_2_DENOMS = frozenset({"3", "6", "12", "24", "48"})
+_CANONICAL_OPENING_METERS = frozenset({
+    (4, 4),
+    (3, 4),
+    (2, 4),
+    (3, 8),
+    (6, 8),
+    (9, 8),
+    (12, 8),
+    (6, 4),
+    (2, 2),
+    (4, 8),
+    (2, 8),
+    (3, 2),
+})
+_PRIOR_CANDIDATE_METERS: tuple[tuple[int, int], ...] = (
+    (4, 4),
+    (3, 4),
+    (2, 4),
+    (3, 8),
+    (9, 8),
+    (6, 4),
+)
+
+
+def _is_triplet_3_2_rhythm_token(tok: str) -> bool:
+    if not tok:
+        return False
+    if tok.startswith("note_"):
+        body = tok[5:]
+    elif tok.startswith("rest_"):
+        body = tok[5:]
+    else:
+        return False
+    if not body or "G" in body or body.endswith("m"):
+        return False
+    body = body.rstrip(".")
+    return body in _TRIPLET_3_2_DENOMS
 
 
 def _rhythm_token_duration_whole(tok: str) -> Fraction | None:
@@ -184,6 +222,211 @@ def _strip_homr_beam_from_slur(slur_val: str) -> str:
 
     slur_part, _beam_part = split_slur_and_beam(slur_val or ".")
     return slur_part or "."
+
+
+def infer_canonical_opening_time_for_staff(staff: list[Any]) -> tuple[str, str] | None:
+    """Infer a canonical opening time signature when no opening timeSignature token was emitted.
+
+    Operates purely on clean per position note sums (excluding <forward> cursor drift) across
+    measures before the first mid system time signature change, applying three guarded rules:
+    Rule A (4/4 to 9/8), Rule B (later printed meter echo), and Rule C (non canonical meter prior).
+    """
+    from homr.music_xml.tokens import (
+        division_and_measure_lengths,
+        group_into_chords,
+        length,
+        starts_with_time_signature,
+        time_signature_of,
+    )
+
+    if not staff:
+        return None
+    groups = group_into_chords(staff)
+    if not groups or starts_with_time_signature(groups):
+        return None
+
+    _, seg_lengths, leading_length = division_and_measure_lengths(groups)
+    default_beats, default_type = time_signature_of("timeSignature/4", leading_length)
+    if default_beats <= 0 or default_type <= 0:
+        return None
+    default_meter = (default_beats, default_type)
+    default_whole = Fraction(default_beats, default_type)
+
+    # Split opening segment measures (before first explicit mid system timeSignature)
+    # and collect any later printed time signatures on the same system.
+    opening_measures: list[list[Any]] = []
+    cur_groups: list[Any] = []
+    saw_notes = False
+    in_opening = True
+    later_times: list[tuple[int, int]] = []
+    seg_idx = 0
+
+    for g in groups:
+        if g.rhythm.startswith("timeSignature"):
+            if in_opening and saw_notes and cur_groups:
+                opening_measures.append(cur_groups)
+                cur_groups = []
+                saw_notes = False
+            in_opening = False
+            seg_len = seg_lengths[seg_idx] if seg_idx < len(seg_lengths) else leading_length
+            lb, lbt = time_signature_of(g.rhythm, seg_len)
+            if lb > 0 and lbt > 0 and (lb, lbt) not in later_times:
+                later_times.append((lb, lbt))
+            seg_idx += 1
+        elif g.is_barline():
+            if in_opening and saw_notes and cur_groups:
+                opening_measures.append(cur_groups)
+                cur_groups = []
+                saw_notes = False
+        elif in_opening:
+            if g.is_notes() or g.is_multi_rest():
+                saw_notes = True
+            cur_groups.append(g)
+
+    if in_opening and saw_notes and cur_groups:
+        opening_measures.append(cur_groups)
+
+    # Extract per measure clean per position runs: (is_primary, note_sum, span, untupled_3_2_sum, has_3_2).
+    m_runs: list[list[tuple[bool, Fraction, Fraction, Fraction, bool]]] = []
+    for m_groups in opening_measures:
+        if any(
+            g.is_multi_rest()
+            or any(str(getattr(s, "rhythm", "")) in ("measureRest", "rest_0") for s in g.symbols)
+            for g in m_groups
+        ):
+            continue
+        pos_slots: dict[str, list[tuple[Fraction, list[Any]]]] = {}
+        for g in m_groups:
+            if not g.is_notes():
+                continue
+            by_pos: dict[str, list[Any]] = {}
+            for s in g.timed():
+                pos = str(getattr(s, "position", ".") or ".")
+                by_pos.setdefault(pos, []).append(s)
+            for pos, syms in by_pos.items():
+                pos_slots.setdefault(pos, []).append((g.start, syms))
+
+        runs_in_m: list[tuple[bool, Fraction, Fraction, Fraction, bool]] = []
+        for pos, entries in pos_slots.items():
+            note_sum = Fraction(0)
+            untupled_sum = Fraction(0)
+            span = Fraction(0)
+            has_3_2 = False
+            for g_start, slot_syms in entries:
+                durs = [length(s) for s in slot_syms]
+                slot_dur = min(durs)
+                slot_max = max(durs)
+                note_sum += slot_dur
+                slot_32 = any(
+                    _is_triplet_3_2_rhythm_token(str(getattr(s, "rhythm", "")))
+                    for s, sd in zip(slot_syms, durs)
+                    if sd == slot_dur
+                )
+                if slot_32:
+                    has_3_2 = True
+                    untupled_sum += slot_dur * Fraction(3, 2)
+                else:
+                    untupled_sum += slot_dur
+                end_t = g_start + slot_max
+                if end_t > span:
+                    span = end_t
+            if note_sum > 0:
+                is_primary = _position_staff_and_primary(pos)[1]
+                runs_in_m.append((is_primary, note_sum, span, untupled_sum, has_3_2))
+        if runs_in_m:
+            m_runs.append(runs_in_m)
+
+    if not m_runs:
+        return None
+
+    # Rule A: 4/4 to 9/8 when untupling 3:2 tokens matches 9/8 across measures alongside raw 9/8 bars.
+    if default_meter == (4, 4) and len(m_runs) >= 2:
+        span_default_hits = sum(
+            1
+            for runs in m_runs
+            if any(is_p and sp == default_whole for is_p, _ns, sp, _us, _h32 in runs)
+        )
+        if span_default_hits == 0:
+            target_9_8 = Fraction(9, 8)
+            m_hit_9_8 = 0
+            m_32_to_9_8 = 0
+            m_raw_9_8 = 0
+            for runs in m_runs:
+                hit_32 = any(h32 and us == target_9_8 for _is_p, _ns, _sp, us, h32 in runs)
+                hit_raw = any((not h32) and ns == target_9_8 for _is_p, ns, _sp, _us, h32 in runs)
+                if hit_32 or hit_raw:
+                    m_hit_9_8 += 1
+                if hit_32:
+                    m_32_to_9_8 += 1
+                if hit_raw:
+                    m_raw_9_8 += 1
+            if (
+                m_hit_9_8 >= max(2, math.ceil(0.6 * len(m_runs)))
+                and m_32_to_9_8 >= 1
+                and m_raw_9_8 >= 1
+            ):
+                return ("9", "8")
+
+    # Rule B: echo a later printed time signature on the same system when opening clean note sums match it.
+    if later_times:
+        prim_default_hits = sum(
+            1
+            for runs in m_runs
+            for is_p, ns, _sp, _us, _h32 in runs
+            if is_p and ns == default_whole
+        )
+        if prim_default_hits == 0:
+            default_clean_hits = sum(
+                1
+                for runs in m_runs
+                for _is_p, ns, _sp, _us, _h32 in runs
+                if ns == default_whole
+            )
+            best_later: tuple[int, tuple[int, int]] | None = None
+            for cand in later_times:
+                if cand == default_meter:
+                    continue
+                cand_whole = Fraction(cand[0], cand[1])
+                hits = sum(
+                    1
+                    for runs in m_runs
+                    for _is_p, ns, _sp, _us, _h32 in runs
+                    if ns == cand_whole
+                )
+                if best_later is None or hits > best_later[0]:
+                    best_later = (hits, cand)
+            if best_later is not None and best_later[0] >= 2 and best_later[0] > default_clean_hits:
+                return (str(best_later[1][0]), str(best_later[1][1]))
+
+    # Rule C: non canonical inferred meter prior (or weak 5/4 with primary exact hit ratio < 0.75).
+    prim_runs = [(ns, sp) for runs in m_runs for is_p, ns, sp, _us, _h32 in runs if is_p]
+    prim_ratio = (
+        sum(1 for ns, _sp in prim_runs if ns == default_whole) / len(prim_runs)
+        if prim_runs
+        else 0.0
+    )
+    if default_meter not in _CANONICAL_OPENING_METERS or (default_meter == (5, 4) and prim_ratio < 0.75):
+        best_choice: tuple[tuple[int, int, int, int], tuple[int, int]] | None = None
+        for priority, cand in enumerate(_PRIOR_CANDIDATE_METERS):
+            c_whole = Fraction(cand[0], cand[1])
+            score = 0
+            exact_hits = 0
+            for runs in m_runs:
+                for is_p, ns, sp, _us, _h32 in runs:
+                    if ns == c_whole:
+                        score += 4 if is_p else 2
+                        exact_hits += 1
+                    elif is_p and sp == c_whole and ns < c_whole:
+                        score += 2
+                    elif is_p and ns > c_whole and ns != 2 * c_whole:
+                        score -= 3
+            rank = (1 if exact_hits > 0 else 0, score, exact_hits, -priority)
+            if best_choice is None or rank > best_choice[0]:
+                best_choice = (rank, cand)
+        if best_choice is not None and best_choice[0][0] == 1 and best_choice[1] != default_meter:
+            return (str(best_choice[1][0]), str(best_choice[1][1]))
+
+    return None
 
 
 def apply_beat_constrained_decoding_to_parts(
@@ -949,6 +1192,7 @@ def run_homr_with_diagnostics(
     all_staff_runs: list[tuple[int, list[SymbolConfidence]]] = []
     rhythm_candidates_by_sym_id: dict[int, list[tuple[str, float, float]]] = {}
     all_constrained_repairs: list[dict[str, Any]] = []
+    all_inferred_opening_meters: list[dict[str, Any]] = []
     all_segnet_edits: list[dict[str, Any]] = []
     all_segnet_gaps: list[dict[str, Any]] = []
     current_page_notehead_mask: Any | None = None
@@ -1208,6 +1452,28 @@ def run_homr_with_diagnostics(
     ) -> Any:
         nonlocal page_inherited_times
         eff_inherited = inherited_times if inherited_times is not None else page_inherited_times
+        inferred_list: list[tuple[str, str] | None] = (
+            list(eff_inherited)
+            if eff_inherited is not None
+            else [None for _ in result_staffs]
+        )
+        while len(inferred_list) < len(result_staffs):
+            inferred_list.append(None)
+        used_inferred = False
+        for part_idx, staff_syms in enumerate(result_staffs):
+            if inferred_list[part_idx] is not None:
+                continue
+            inferred_ts = infer_canonical_opening_time_for_staff(staff_syms)
+            if inferred_ts is not None:
+                inferred_list[part_idx] = inferred_ts
+                used_inferred = True
+                all_inferred_opening_meters.append({
+                    "part_index": part_idx,
+                    "beats": inferred_ts[0],
+                    "beat_type": inferred_ts[1],
+                })
+        if used_inferred:
+            eff_inherited = inferred_list
         if beat_constrained:
             repairs = apply_beat_constrained_decoding_to_parts(
                 result_staffs,
@@ -1294,6 +1560,10 @@ def run_homr_with_diagnostics(
         "enabled": beat_constrained,
         "repair_count": len(all_constrained_repairs),
         "repairs": all_constrained_repairs,
+    }
+    report["canonical_meter_prior"] = {
+        "inferred_count": len(all_inferred_opening_meters),
+        "inferred_meters": all_inferred_opening_meters,
     }
     report["segnet_geometry"] = {
         "enabled": segnet_oracle,

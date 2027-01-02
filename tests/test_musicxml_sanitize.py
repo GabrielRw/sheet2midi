@@ -823,6 +823,49 @@ class TestStage1SanitizerUpgrades(unittest.TestCase):
         v1_onsets = [ev.onset for ev in score.parts[0].measures[0].events if ev.voice == "1"]
         self.assertEqual(v1_onsets, [Fraction(1), Fraction(2)])
 
+    def test_partial_spurious_triplets_repaired_in_compound_meter_and_genuine_triplets_kept(self) -> None:
+        def _tm_note(step: str, octave: int, dur: int, voice: str = "1", staff: str = "1") -> str:
+            return (
+                f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+                f"<duration>{dur}</duration><voice>{voice}</voice><type>eighth</type>"
+                "<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>"
+                f"<staff>{staff}</staff></note>"
+            )
+
+        # 9/8 bar (expected 4.5q = 27 ticks at div=6):
+        # voice 1 has 6 spurious 3:2 eighths (12 ticks) + 3 plain eighths (9 ticks) = 21 ticks (< 27),
+        # untupled sum = 18 + 9 = 27 ticks exact, followed by backup(21) and voice 5 (27 ticks).
+        xml = _wrap_score(
+            '<score-part id="P1"><part-name>Piano</part-name></score-part>',
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>6</divisions><time><beats>9</beats><beat-type>8</beat-type></time><staves>2</staves></attributes>'
+            + "".join(_tm_note("E", 5, 2, "1", "1") for _ in range(6))
+            + "".join(_note_xml("G", 5, 3, "eighth", "1", "1") for _ in range(3))
+            + "<backup><duration>21</duration></backup>"
+            + "".join(_note_xml("C", 3, 3, "eighth", "5", "2") for _ in range(9))
+            + "</measure></part>",
+        )
+        out = sanitize_musicxml(xml)
+        root = ET.fromstring(out)
+        self.assertEqual(len(root.findall(".//time-modification")), 0)
+        self.assertEqual(root.findtext(".//backup/duration"), "27")
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(out)
+            tf.flush()
+            self.assertTrue(validate_score(load_musicxml(tf.name)).ok)
+
+        # Negative guard: genuine 3:2 triplets already summing to exact 9/8 (27 ticks) stay untouched.
+        xml_genuine = _wrap_score(
+            '<score-part id="P1"><part-name>Piano</part-name></score-part>',
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>6</divisions><time><beats>9</beats><beat-type>8</beat-type></time></attributes>'
+            + "".join(_tm_note("E", 5, 2, "1", "1") for _ in range(3))
+            + "".join(_note_xml("G", 5, 3, "eighth", "1", "1") for _ in range(7))
+            + "</measure></part>",
+        )
+        out_genuine = sanitize_musicxml(xml_genuine)
+        self.assertEqual(len(ET.fromstring(out_genuine).findall(".//time-modification")), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

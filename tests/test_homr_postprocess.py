@@ -423,6 +423,64 @@ class TestHomrPostprocess(unittest.TestCase):
         )
         self.assertEqual(restore_beamed_tuplets_xml(xml_many_rests), xml_many_rests)
 
+    def test_restore_compound_duplets_updates_backup_and_guards_multivoice_forwards(self) -> None:
+        # Case 1 (#68 m2 pattern): sole voice on staff 1 with 1 beamed duplet pair + spurious <forward>,
+        # followed by <backup> and sole voice on staff 2 with 3 beamed duplet pairs + spurious <forward>.
+        xml_sole = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>2</divisions><time><beats>9</beats><beat-type>8</beat-type></time><staves>2</staves></attributes>'
+            '<note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">begin</beam></note>'
+            '<note><pitch><step>D</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">end</beam></note>'
+            "<forward><duration>2</duration></forward>"
+            '<note><pitch><step>E</step><octave>5</octave></pitch><duration>6</duration><voice>1</voice><type>half</type><dot /><staff>1</staff></note>'
+            "<backup><duration>10</duration></backup>"
+            '<note><pitch><step>C</step><octave>3</octave></pitch><duration>1</duration><voice>5</voice><type>eighth</type><staff>2</staff><beam number="1">begin</beam></note>'
+            '<note><pitch><step>G</step><octave>3</octave></pitch><duration>1</duration><voice>5</voice><type>eighth</type><staff>2</staff><beam number="1">end</beam></note>'
+            "<forward><duration>3</duration></forward>"
+            '<note><pitch><step>C</step><octave>3</octave></pitch><duration>1</duration><voice>5</voice><type>eighth</type><staff>2</staff><beam number="1">begin</beam></note>'
+            '<note><pitch><step>G</step><octave>3</octave></pitch><duration>1</duration><voice>5</voice><type>eighth</type><staff>2</staff><beam number="1">end</beam></note>'
+            '<note><pitch><step>C</step><octave>3</octave></pitch><duration>1</duration><voice>5</voice><type>eighth</type><staff>2</staff><beam number="1">begin</beam></note>'
+            '<note><pitch><step>G</step><octave>3</octave></pitch><duration>1</duration><voice>5</voice><type>eighth</type><staff>2</staff><beam number="1">end</beam></note>'
+            "</measure></part></score-partwise>"
+        )
+        out_sole = restore_compound_duplets_xml(xml_sole)
+        r_sole = ET.fromstring(out_sole)
+        # Divisions doubled to 4; <forward> removed; backup adjusted from 20 to 20 + 2 - 4 = 18 (= 4.5q).
+        self.assertEqual(len(r_sole.findall(".//forward")), 0)
+        self.assertEqual(r_sole.findtext(".//divisions"), "4")
+        self.assertEqual(r_sole.findtext(".//backup/duration"), "18")
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(out_sole)
+            tf.flush()
+            score = load_musicxml(tf.name)
+            self.assertTrue(validate_score(score).ok)
+            v5_first = next(e for e in score.parts[0].measures[0].events if e.voice == "5")
+            self.assertEqual(v5_first.onset, Fraction(0))
+
+        # Case 2 (#8 m4 pattern): multi voice staff 1 where voice 2 has <forward> + beamed eighths
+        # MUST NOT be altered as duplets and <backup> must remain untouched.
+        xml_multi = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>2</divisions><time><beats>9</beats><beat-type>8</beat-type></time><staves>2</staves></attributes>'
+            '<note><pitch><step>G</step><octave>5</octave></pitch><duration>9</duration><voice>1</voice><type>half</type><staff>1</staff></note>'
+            "<backup><duration>9</duration></backup>"
+            "<forward><duration>3</duration></forward>"
+            '<note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice><type>eighth</type><staff>1</staff><beam number="1">begin</beam></note>'
+            '<note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice><type>eighth</type><staff>1</staff><beam number="1">end</beam></note>'
+            '<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice><type>eighth</type><staff>1</staff><beam number="1">begin</beam></note>'
+            '<note><pitch><step>B</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice><type>eighth</type><staff>1</staff><beam number="1">end</beam></note>'
+            '<note><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice><type>eighth</type><staff>1</staff><beam number="1">begin</beam></note>'
+            '<note><pitch><step>G</step><octave>3</octave></pitch><duration>1</duration><voice>2</voice><type>eighth</type><staff>1</staff><beam number="1">end</beam></note>'
+            "<backup><duration>9</duration></backup>"
+            '<note><pitch><step>C</step><octave>3</octave></pitch><duration>9</duration><voice>5</voice><type>half</type><staff>2</staff></note>'
+            "</measure></part></score-partwise>"
+        )
+        self.assertEqual(restore_compound_duplets_xml(xml_multi), xml_multi)
+
 
 if __name__ == "__main__":
     unittest.main()
