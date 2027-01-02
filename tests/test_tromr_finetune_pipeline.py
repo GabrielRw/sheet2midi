@@ -231,6 +231,122 @@ class TestTrOMRFinetunePipeline(unittest.TestCase):
         expected_white = (1.0 - 0.7931) / 0.1738
         self.assertAlmostEqual(float(arr[0, 0, 0]), expected_white, places=4)
 
+    def test_tromr_upstream_forward_generate_and_backbone_grouping_contracts(self) -> None:
+        if (
+            importlib.util.find_spec("torch") is None
+            or importlib.util.find_spec("homr") is None
+            or importlib.util.find_spec("cv2") is None
+        ):
+            self.skipTest("torch, homr, or cv2 not installed")
+        import cv2
+        import numpy as np
+        import torch
+        from homr.transformer.configs import Config
+        from homr.transformer.vocabulary import EncodedSymbol
+
+        mod = _load_colab_module()
+        seen_kwargs: list[dict[str, object]] = []
+
+        class _FakeTrOMR(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.encoder = torch.nn.Module()
+                self.encoder.model = torch.nn.Linear(2, 2)
+                self.encoder.transformer = torch.nn.Linear(2, 2)
+                self.decoder = torch.nn.Linear(2, 2)
+
+            def forward(
+                self,
+                inputs: torch.Tensor,
+                rhythms: torch.Tensor,
+                pitchs: torch.Tensor,
+                lifts: torch.Tensor,
+                articulations: torch.Tensor,
+                slurs: torch.Tensor,
+                positions: torch.Tensor,
+                mask: torch.Tensor,
+                sampling_prob: float = 1.0,
+            ) -> dict[str, object]:
+                seen_kwargs.append({
+                    "sampling_prob": sampling_prob,
+                    "positions_shape": tuple(positions.shape),
+                })
+                bsz, seq_len = rhythms.shape
+                t_len = seq_len - 1
+
+                def _one_hot(tgt: torch.Tensor, vocab_sz: int) -> torch.Tensor:
+                    out = torch.zeros((bsz, t_len, vocab_sz), dtype=torch.float32)
+                    out.scatter_(2, tgt[:, 1:].unsqueeze(-1), 10.0)
+                    return out
+
+                logits_tuple = (
+                    _one_hot(rhythms, 10),
+                    _one_hot(pitchs, 10),
+                    _one_hot(lifts, 10),
+                    _one_hot(positions, 10),
+                    _one_hot(articulations, 10),
+                    _one_hot(slurs, 10),
+                )
+                return {"loss": torch.tensor(0.25), "logits": logits_tuple}
+
+            def generate(self, x: torch.Tensor) -> list[EncodedSymbol]:
+                return [
+                    EncodedSymbol("clef_G2", ".", ".", ".", ".", "upper"),
+                    EncodedSymbol("timeSignature4/4", ".", ".", ".", ".", "."),
+                    EncodedSymbol("note_1", "C5", "_", "_", "_", "upper"),
+                    EncodedSymbol("barline", ".", ".", ".", ".", "."),
+                ]
+
+        fake_model = _FakeTrOMR()
+
+        # Verify encoder.model.* parameters route to backbone group while transformer/decoder go to other group.
+        bb_params, other_params = mod._split_backbone_and_other_params(fake_model)
+        self.assertEqual(len(bb_params), 2)
+        self.assertEqual(len(other_params), 4)
+
+        # Verify _evaluate_teacher_forced invokes keyword forward and unpacks dict loss + 6 tuple logits.
+        batch = {
+            "image": torch.zeros((1, 1, 256, 1280), dtype=torch.float32),
+            "rhythms": torch.tensor([[1, 4, 2, 0]], dtype=torch.long),
+            "pitchs": torch.tensor([[0, 5, 0, 0]], dtype=torch.long),
+            "lifts": torch.tensor([[0, 1, 0, 0]], dtype=torch.long),
+            "positions": torch.tensor([[0, 1, 0, 0]], dtype=torch.long),
+            "articulations": torch.tensor([[0, 1, 0, 0]], dtype=torch.long),
+            "slurs": torch.tensor([[0, 1, 0, 0]], dtype=torch.long),
+            "mask": torch.tensor([[True, True, True, False]], dtype=torch.bool),
+        }
+        tf_metrics = mod._evaluate_teacher_forced(fake_model, [batch], torch.device("cpu"), torch.float32)
+        self.assertEqual(len(seen_kwargs), 1)
+        self.assertAlmostEqual(tf_metrics["eval_loss"], 0.25, places=4)
+        self.assertAlmostEqual(tf_metrics["eval_rhythm_accuracy"], 1.0, places=4)
+        self.assertAlmostEqual(tf_metrics["eval_pitch_accuracy"], 1.0, places=4)
+        self.assertAlmostEqual(tf_metrics["eval_accuracy"], 1.0, places=4)
+
+        # Verify _evaluate_greedy_f1_subset consumes list[EncodedSymbol] directly from generate(x).
+        gt_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            "<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>"
+            '<clef><sign>G</sign><line>2</line></clef></attributes>'
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>whole</type></note>"
+            "</measure></part></score-partwise>"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            img_p = Path(td) / "crop.png"
+            cv2.imwrite(str(img_p), np.full((120, 600), 255, dtype=np.uint8))
+            greedy_metrics = mod._evaluate_greedy_f1_subset(
+                fake_model,
+                [{"image_path": str(img_p), "musicxml": gt_xml}],
+                Config(),
+                torch.device("cpu"),
+                max_systems=1,
+            )
+        self.assertEqual(greedy_metrics.get("greedy_eval_systems"), 1.0)
+        self.assertAlmostEqual(greedy_metrics.get("greedy_note_f1", 0.0), 1.0, places=4)
+        self.assertAlmostEqual(greedy_metrics.get("greedy_pitch_f1", 0.0), 1.0, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -591,11 +591,26 @@ def _select_batch_and_accum(device: Any) -> tuple[int, int, bool]:
     return 4, 4, use_bf16
 
 
+_TROMR_LOGIT_HEAD_ORDER = ("rhythm", "pitch", "lift", "position", "articulation", "slur")
+
+
+def _split_backbone_and_other_params(model: Any) -> tuple[list[Any], list[Any]]:
+    """Split TrOMR parameters into ConvNeXt backbone (`encoder.model.*`) and remaining modules."""
+    backbone_params: list[Any] = []
+    other_params: list[Any] = []
+    for name, param in model.named_parameters():
+        if name.startswith("encoder.model.") or "backbone" in name or "convnext" in name:
+            backbone_params.append(param)
+        else:
+            other_params.append(param)
+    return backbone_params, other_params
+
+
 def _evaluate_teacher_forced(model: Any, loader: Any, device: Any, amp_dtype: Any) -> dict[str, float]:
     import torch
 
     model.eval()
-    totals: dict[str, int] = {k: 0 for k in ("rhythm", "pitch", "lift", "position", "articulation", "slur")}
+    totals: dict[str, int] = {k: 0 for k in _TROMR_LOGIT_HEAD_ORDER}
     correct: dict[str, int] = {k: 0 for k in totals}
     total_loss = 0.0
     steps = 0
@@ -612,18 +627,19 @@ def _evaluate_teacher_forced(model: Any, loader: Any, device: Any, amp_dtype: An
             mask = batch["mask"].to(device, non_blocking=True)
 
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(device.type == "cuda")):
-                loss, logits = model(
+                out = model(
                     imgs,
-                    rhythms,
-                    pitchs,
-                    lifts,
-                    positions,
-                    articulations,
-                    slurs,
+                    rhythms=rhythms,
+                    pitchs=pitchs,
+                    lifts=lifts,
+                    articulations=articulations,
+                    slurs=slurs,
+                    positions=positions,
                     mask=mask,
                     sampling_prob=1.0,
-                    return_logits=True,
                 )
+            loss = out["loss"] if isinstance(out, dict) else out[0]
+            logits = out.get("logits") if isinstance(out, dict) else None
             total_loss += float(loss.item())
             steps += 1
 
@@ -636,14 +652,22 @@ def _evaluate_teacher_forced(model: Any, loader: Any, device: Any, amp_dtype: An
                 "articulation": articulations[:, 1:],
                 "slur": slurs[:, 1:],
             }
-            if isinstance(logits, dict):
-                for head, tgt in targets.items():
-                    if head not in logits:
-                        continue
-                    pred = logits[head].argmax(dim=-1)
-                    valid = target_mask
-                    correct[head] += int(((pred == tgt) & valid).sum().item())
-                    totals[head] += int(valid.sum().item())
+            if isinstance(logits, (tuple, list)) and len(logits) >= len(_TROMR_LOGIT_HEAD_ORDER):
+                logits_by_head = dict(zip(_TROMR_LOGIT_HEAD_ORDER, logits))
+            elif isinstance(logits, dict):
+                logits_by_head = logits
+            else:
+                logits_by_head = {}
+
+            for head, tgt in targets.items():
+                head_logits = logits_by_head.get(head)
+                if head_logits is None:
+                    continue
+                pred = head_logits.argmax(dim=-1)
+                t_len = min(int(pred.shape[1]), int(tgt.shape[1]), int(target_mask.shape[1]))
+                valid = target_mask[:, :t_len]
+                correct[head] += int(((pred[:, :t_len] == tgt[:, :t_len]) & valid).sum().item())
+                totals[head] += int(valid.sum().item())
 
     metrics: dict[str, float] = {
         "eval_loss": round(total_loss / max(1, steps), 5),
@@ -712,25 +736,30 @@ def _evaluate_greedy_f1_subset(
             except Exception:
                 continue
 
-            if not isinstance(gen, (tuple, list)) or len(gen) < 6:
+            if not gen:
                 continue
-            r_seq, p_seq, l_seq, pos_seq, a_seq, s_seq = [g[0].detach().cpu().tolist() for g in gen[:6]]
-            syms: list[EncodedSymbol] = []
-            for r_id, p_id, l_id, pos_id, a_id, s_id in zip(r_seq, p_seq, l_seq, pos_seq, a_seq, s_seq):
-                if r_id == cfg.eos_token:
-                    break
-                if r_id in (cfg.pad_token, cfg.bos_token):
-                    continue
-                syms.append(
-                    EncodedSymbol(
-                        rhythm=inv_r.get(r_id, "."),
-                        pitch=inv_p.get(p_id, "."),
-                        lift=inv_l.get(l_id, "."),
-                        articulation=inv_a.get(a_id, "."),
-                        slur=inv_s.get(s_id, "."),
-                        position=inv_pos.get(pos_id, "."),
+            if isinstance(gen, list) and hasattr(gen[0], "rhythm"):
+                syms = list(gen)
+            elif isinstance(gen, (tuple, list)) and len(gen) >= 6:
+                r_seq, p_seq, l_seq, pos_seq, a_seq, s_seq = [g[0].detach().cpu().tolist() for g in gen[:6]]
+                syms = []
+                for r_id, p_id, l_id, pos_id, a_id, s_id in zip(r_seq, p_seq, l_seq, pos_seq, a_seq, s_seq):
+                    if r_id == cfg.eos_token:
+                        break
+                    if r_id in (cfg.pad_token, cfg.bos_token):
+                        continue
+                    syms.append(
+                        EncodedSymbol(
+                            rhythm=inv_r.get(r_id, "."),
+                            pitch=inv_p.get(p_id, "."),
+                            lift=inv_l.get(l_id, "."),
+                            articulation=inv_a.get(a_id, "."),
+                            slur=inv_s.get(s_id, "."),
+                            position=inv_pos.get(pos_id, "."),
+                        )
                     )
-                )
+            else:
+                continue
             if not syms:
                 continue
             try:
@@ -881,6 +910,7 @@ def train_tromr(
     start_epoch = 1
     best_score = -1.0
     no_improve_epochs = 0
+    saved_stage2_step: int | None = None
     history: list[dict[str, Any]] = []
 
     if resume and last_ckpt_path.is_file():
@@ -890,6 +920,8 @@ def train_tromr(
         start_epoch = int(saved["epoch"]) + 1
         best_score = float(saved.get("best_score", -1.0))
         no_improve_epochs = int(saved.get("no_improve_epochs", 0))
+        if saved.get("stage2_step") is not None:
+            saved_stage2_step = int(saved["stage2_step"])
         history = list(saved.get("history", []))
         log(f"Resumed from epoch {start_epoch - 1} (best_score={best_score:.5f}).")
 
@@ -899,15 +931,11 @@ def train_tromr(
                 model.freeze_backbone()
             trainable = [p for p in model.parameters() if p.requires_grad]
             return torch.optim.AdamW(trainable, lr=3e-5, weight_decay=0.05)
+        if hasattr(model, "unfreeze_backbone"):
+            model.unfreeze_backbone()
         for p in model.parameters():
             p.requires_grad = True
-        backbone_params = []
-        other_params = []
-        for name, param in model.named_parameters():
-            if "backbone" in name or "convnext" in name:
-                backbone_params.append(param)
-            else:
-                other_params.append(param)
+        backbone_params, other_params = _split_backbone_and_other_params(model)
         groups = []
         if backbone_params:
             groups.append({"params": backbone_params, "lr": 5e-6, "base_lr": 5e-6})
@@ -920,7 +948,11 @@ def train_tromr(
     optimizer: Any = None
     steps_per_epoch = max(1, math.ceil(len(train_loader) / grad_accum))
     stage2_total_steps = max(1, (eff_epochs - eff_warmup) * steps_per_epoch)
-    stage2_step = 0
+    stage2_step = (
+        saved_stage2_step
+        if saved_stage2_step is not None
+        else max(0, (start_epoch - 1 - eff_warmup) * steps_per_epoch)
+    )
 
     for epoch in range(start_epoch, eff_epochs + 1):
         desired_stage = 1 if epoch <= eff_warmup else 2
@@ -932,6 +964,7 @@ def train_tromr(
         model.train()
         optimizer.zero_grad(set_to_none=True)
         running_loss = 0.0
+        steps_seen = 0
         opt_steps = 0
         t0 = time.perf_counter()
 
@@ -946,23 +979,23 @@ def train_tromr(
             mask = batch["mask"].to(device, non_blocking=True)
 
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=(device.type == "cuda")):
-                loss = model(
+                out = model(
                     imgs,
-                    rhythms,
-                    pitchs,
-                    lifts,
-                    positions,
-                    articulations,
-                    slurs,
+                    rhythms=rhythms,
+                    pitchs=pitchs,
+                    lifts=lifts,
+                    articulations=articulations,
+                    slurs=slurs,
+                    positions=positions,
                     mask=mask,
                     sampling_prob=1.0,
                 )
-                if isinstance(loss, tuple):
-                    loss = loss[0]
+                loss = out["loss"] if isinstance(out, dict) else (out[0] if isinstance(out, tuple) else out)
                 scaled_loss = loss / float(grad_accum)
 
             scaler.scale(scaled_loss).backward()
             running_loss += float(loss.item())
+            steps_seen = step_idx
 
             if step_idx % grad_accum == 0 or step_idx == len(train_loader):
                 scaler.unscale_(optimizer)
@@ -1013,7 +1046,7 @@ def train_tromr(
         epoch_record = {
             "epoch": epoch,
             "stage": cur_stage,
-            "train_loss": round(running_loss / max(1, len(train_loader)), 5),
+            "train_loss": round(running_loss / max(1, steps_seen), 5),
             "elapsed_sec": round(time.perf_counter() - t0, 1),
             **eval_metrics,
             **greedy_metrics,
@@ -1038,6 +1071,7 @@ def train_tromr(
                 "epoch": epoch,
                 "best_score": best_score,
                 "no_improve_epochs": no_improve_epochs,
+                "stage2_step": stage2_step,
                 "model_state_dict": model.state_dict(),
                 "ema_state_dict": ema_state,
                 "history": history,
@@ -1113,29 +1147,105 @@ def export_tromr_onnx(
     drive_dir: Path | None = None,
 ) -> Path:
     """Export fine tuned TrOMR checkpoint to fp32 and fp16 ONNX files matching homr's runtime contract."""
+    import torch
+
     ensure_upstream_homr(homr_dir)
     export_dir = output_dir / "onnx_export"
     work_dir = export_dir / "_work"
     work_dir.mkdir(parents=True, exist_ok=True)
 
     from homr.transformer.configs import Config
-    from training.onnx.convert import convert_decoder, convert_encoder
-    from training.onnx.fuse_decoder import fuse_decoder
-    from training.onnx.quantization_fp16 import convert_to_fp16
-    from training.onnx.simplify_onnx import simplify_onnx_model
-    from training.onnx.split_weights import split_weights
+    from training.onnx.convert import DecoderWrapper, get_encoder, get_score_wrapper, init_cache
+    from training.onnx.fuse import fuse_decoder
+    from training.onnx.quantization import quantization_fp16
+    from training.onnx.simplify import main as simplify_onnx_model
+    from training.onnx.split_weights import remove_score_decoder_weights
 
     cfg = Config()
-    cfg.filepaths.checkpoint = str(checkpoint_pth)
+    raw_ckpt = torch.load(checkpoint_pth, map_location="cpu")
+    raw_state = raw_ckpt.get("state_dict", raw_ckpt) if isinstance(raw_ckpt, dict) else raw_ckpt
+    if isinstance(raw_state, dict) and "ema_state_dict" in raw_state:
+        raw_state = raw_state["ema_state_dict"]
 
-    enc_pth = work_dir / "encoder.pth"
-    dec_pth = work_dir / "decoder.pth"
-    split_weights(str(checkpoint_pth), str(enc_pth), str(dec_pth))
+    encoder_state: dict[str, Any] = {}
+    decoder_raw_state: dict[str, Any] = {}
+    for key, value in raw_state.items():
+        clean_key = key[len("module.") :] if key.startswith("module.") else key
+        if clean_key.startswith("encoder."):
+            encoder_state[clean_key[len("encoder.") :]] = value
+        elif clean_key.startswith("decoder."):
+            decoder_raw_state[clean_key[len("decoder.") :]] = value
+    if not encoder_state or not decoder_raw_state:
+        raise ValueError(f"Checkpoint {checkpoint_pth} missing encoder. or decoder. weights.")
+    decoder_state = remove_score_decoder_weights(decoder_raw_state)
 
+    # Export encoder (opset 17, input [1, 1, 256, 1280] float32, output [1, 1280, 512] float32).
     enc_raw = work_dir / "encoder_raw.onnx"
+    enc_model = get_encoder(cfg)
+    enc_model.load_state_dict(encoder_state, strict=True)
+    enc_model.eval()
+    enc_dummy = torch.randn(1, 1, cfg.max_height, cfg.max_width).float()
+    torch.onnx.export(
+        enc_model,
+        enc_dummy,  # type: ignore[arg-type]
+        str(enc_raw),
+        export_params=True,
+        opset_version=17,
+        do_constant_folding=True,
+        input_names=["input"],
+        output_names=["output"],
+    )
+
+    # Export decoder (opset 18, dynamo=False, attn_flash=False, 32 KV cache tensors).
     dec_raw = work_dir / "decoder_raw.onnx"
-    convert_encoder(cfg, str(enc_pth), str(enc_raw))
-    convert_decoder(cfg, str(dec_pth), str(dec_raw))
+    dec_model = get_score_wrapper(cfg, attn_flash=False)
+    dec_model.load_state_dict(decoder_state, strict=True)
+    dec_model.eval()
+    wrapped_dec = DecoderWrapper(dec_model)
+    wrapped_dec.eval()
+
+    kv_cache, kv_input_names, kv_output_names, dynamic_axes, cache_length = init_cache(
+        0, torch.device("cpu")
+    )
+    rhythms = torch.randint(0, cfg.num_rhythm_tokens, (1, 1)).long()
+    pitchs = torch.randint(0, cfg.num_pitch_tokens, (1, 1)).long()
+    lifts = torch.randint(0, cfg.num_lift_tokens, (1, 1)).long()
+    articulations = torch.randint(0, cfg.num_articulation_tokens, (1, 1)).long()
+    slurs = torch.randint(0, cfg.num_slur_tokens, (1, 1)).long()
+    cache_len = torch.tensor([cache_length]).long()
+    context = torch.randn((1, 1280, cfg.encoder_dim)).float()
+    dynamic_axes["context"] = {1: "cache_exists"}
+
+    torch.onnx.export(
+        wrapped_dec,
+        (rhythms, pitchs, lifts, articulations, slurs, context, cache_len, *kv_cache),
+        str(dec_raw),
+        input_names=[
+            "rhythms",
+            "pitchs",
+            "lifts",
+            "articulations",
+            "slurs",
+            "context",
+            "cache_len",
+            *kv_input_names,
+        ],
+        output_names=[
+            "out_rhythms",
+            "out_pitchs",
+            "out_lifts",
+            "out_positions",
+            "out_articulations",
+            "out_slurs",
+            "attention",
+            *kv_output_names,
+        ],
+        dynamic_axes=dynamic_axes,
+        opset_version=18,
+        do_constant_folding=True,
+        export_params=True,
+        dynamo=False,
+    )
 
     enc_simp = export_dir / "encoder_tromr.onnx"
     dec_simp = work_dir / "decoder_simp.onnx"
@@ -1148,8 +1258,8 @@ def export_tromr_onnx(
     dec_fp16_raw = work_dir / "decoder_fp16_raw.onnx"
     dec_fp16 = export_dir / "decoder_tromr_fp16.onnx"
     try:
-        convert_to_fp16(str(enc_simp), str(enc_fp16))
-        convert_to_fp16(str(dec_simp), str(dec_fp16_raw))
+        quantization_fp16(str(enc_simp), str(enc_fp16))
+        quantization_fp16(str(dec_simp), str(dec_fp16_raw))
         fuse_decoder(str(dec_fp16_raw), str(dec_fp16))
     except Exception as exc:
         log(f"Optional fp16 export skipped due to environment error: {exc}")
