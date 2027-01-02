@@ -153,7 +153,7 @@ class TestSegNetGeometry(unittest.TestCase):
         mask[115:117, 300:340] = 255
         # Valid isolated notehead on bass line 1 (G2 = step 0, y = 240 + 4*16 = 304).
         _draw_blob(mask, 400.0, 304.0, rx=9, ry=7)
-        # Vertical merged chord clump (bh = 36 > 1.55 * 16 = 24.8 -> isolated=False).
+        # Vertical merged chord clump (bh = 36 > 1.55 * 16 = 24.8 gives isolated=False).
         _draw_blob(mask, 500.0, 272.0, rx=9, ry=18)
 
         blobs = extract_staff_notehead_blobs(mask, orig_staff, tr_staff, region)
@@ -170,8 +170,8 @@ class TestSegNetGeometry(unittest.TestCase):
         orig_staff, tr_staff, region = _make_synthetic_grand_staff(unit=16.0, upper_top=100.0, lower_top=240.0)
         # Lower staff bottom line G2 is at y = 304.0.
         # Draw chord at px=400:
-        #   Partner C2 (true step -4 -> y=336.0) shifted up slightly by +0.25 steps (y=334.0, measured -3.75).
-        #   Deep C#1 (true step -11 -> y=392.0) also shifted up by +0.25 steps (y=390.0, measured -10.75).
+        #   Partner C2 (true step -4 at y=336.0) shifted up slightly by +0.25 steps (y=334.0, measured -3.75).
+        #   Deep C#1 (true step -11 at y=392.0) also shifted up by +0.25 steps (y=390.0, measured -10.75).
         # Also draw a high confidence deep ledger note at px=600 (true A1 = -6, shifted visually) that MUST stay untouched.
         mask = np.zeros((500, 1200), dtype=np.uint8)
         _draw_blob(mask, 400.0, 334.0, rx=9, ry=7)  # C2 partner
@@ -210,7 +210,7 @@ class TestSegNetGeometry(unittest.TestCase):
     def test_cross_staff_guard_blocks_upper_lower_leak(self) -> None:
         orig_staff, tr_staff, region = _make_synthetic_grand_staff(unit=16.0, upper_top=100.0, lower_top=240.0)
         # Upper bottom line E4 is at y=164; midpoint between staves is (164+240)/2 = 202.
-        # Put a blob on the lower staff (y=240 -> A3 on bass) directly under an uncertain low upper note (A3 = step -4).
+        # Put a blob on the lower staff (y=240 for A3 on bass) directly under an uncertain low upper note (A3 = step -4).
         mask = np.zeros((500, 1200), dtype=np.uint8)
         _draw_blob(mask, 400.0, 240.0, rx=9, ry=7)
 
@@ -233,7 +233,7 @@ class TestSegNetGeometry(unittest.TestCase):
     @unittest.skipIf(np is None or cv2 is None, "numpy or opencv not installed")
     def test_rescue_empty_pitch_note(self) -> None:
         orig_staff, tr_staff, region = _make_synthetic_grand_staff(unit=16.0, upper_top=100.0, lower_top=240.0)
-        # Upper treble line 4 (D5, step +6) is at y = 100 + 16 = 116.0 -> canvas (320.0, 78.0).
+        # Upper treble line 4 (D5, step +6) is at y = 100 + 16 = 116.0 mapped to canvas (320.0, 78.0).
         mask = np.zeros((500, 1200), dtype=np.uint8)
         _draw_blob(mask, 400.0, 116.0, rx=9, ry=7)
 
@@ -256,8 +256,8 @@ class TestSegNetGeometry(unittest.TestCase):
         orig_staff, tr_staff, region = _make_synthetic_grand_staff(unit=16.0, upper_top=100.0, lower_top=240.0)
         # Lower staff bottom line G2 is at y=304.0; region bottom is 304 + 5*16 = 384.
         # Anchor B1 (step -5) at y = 304 + 2.5*16 = 344.0 (canvas y = 192.0, x = 320.0).
-        # Clipped octave B0 (step -12) at y = 304 + 6*16 = 400.0 (below region[3]=384 -> clipped=True!).
-        # Also draw an unexplained in canvas blob far to the right (px=700, py=116 -> canvas x=560) for gap flag.
+        # Clipped octave B0 (step -12) at y = 304 + 6*16 = 400.0 (below region[3]=384 so clipped=True).
+        # Also draw an unexplained in canvas blob far to the right (px=700, py=116 at canvas x=560) for gap flag.
         mask = np.zeros((500, 1200), dtype=np.uint8)
         _draw_blob(mask, 400.0, 344.0, rx=9, ry=7)  # B1 anchor
         _draw_blob(mask, 402.0, 400.0, rx=9, ry=7)  # B0 clipped octave
@@ -283,7 +283,7 @@ class TestSegNetGeometry(unittest.TestCase):
         self.assertEqual(len(res["edits"]), 1)
         self.assertEqual(res["edits"][0]["kind"], "recover_clipped_octave")
         self.assertEqual(res["edits"][0]["new_pitch"], "B0")
-        # Spliced [chord, note_4 B0] right after anchor B1 -> total 8 symbols and aligned confs.
+        # Spliced [chord, note_4 B0] right after anchor B1 giving total 8 symbols and aligned confs.
         self.assertEqual(len(syms), 8)
         self.assertEqual(len(confs), 8)
         self.assertEqual(syms[6].rhythm, "chord")
