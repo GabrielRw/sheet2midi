@@ -8,3 +8,4 @@
 {"experiment_id": "2027-01-02_deterministic_compound_and_triplet_repairs", "date": "2027-01-02", "model_version": "sheet2midi-0.7.2-compound-and-triplet-repairs", "seed": 0, "manifest": "experiments/2027-01-02_deterministic_compound_and_triplet_repairs.json"}
 {"experiment_id": "2027-01-02_imslp_100_score_gt_baseline", "date": "2027-01-02", "model_version": "sheet2midi-0.7.3-imslp-100-gt-baseline", "seed": 0, "manifest": "experiments/2027-01-02_imslp_100_score_gt_baseline.json"}
 {"experiment_id": "2027-01-02_segnet_2d_geometry_oracle", "date": "2027-01-02", "model_version": "sheet2midi-0.7.3-segnet-geometry-oracle", "seed": 0, "manifest": "experiments/2027-01-02_segnet_2d_geometry_oracle.json"}
+{"experiment_id": "2027-01-02_canonical_meter_prior_and_duplet_backup", "date": "2027-01-02", "model_version": "sheet2midi-0.7.3-canonical-meter-prior", "seed": 0, "manifest": "experiments/2027-01-02_canonical_meter_prior_and_duplet_backup.json"}
