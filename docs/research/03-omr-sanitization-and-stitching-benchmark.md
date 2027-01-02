@@ -52,6 +52,47 @@ Both outputs were checked with the exact same rhythm and MIDI validator (`sheet2
 3. **Smarter measure checking (`schema.py`, `musicxml.py`, `validator.py`):** Some real printed scores split one full measure across a double barline or repeat sign (for example, 1 beat before the line and 1 beat after in `2/4`). Our validator now recognizes complementary split bars instead of calling them errors, and our parser properly adds `+` style time signatures such as `3+2`.
 4. **Safer and smoother PDF page rendering (`pdf_render.py`):** Large scans now scale cleanly to a sensible pixel width (preventing runaway memory use on huge PDFs), keep PDFium thread safe, brighten aged yellowed paper gently when preprocessing is enabled, and resample single embedded scan images smoothly instead of jagged nearest neighbor scaling.
 
+## Follow up (`v0.7.2`): from 93.02% to 97.07% with zero LLMs
+
+After `v0.7.1`, we inspected all 31 remaining failed measures (`51` `BEAT_SUM` errors) and pushed accuracy further using **100% offline, deterministic, non LLM methods**:
+
+### What worked (shipped in `v0.7.2`)
+
+1. **Stage 1 deterministic cleanup (`93.02%` to `95.72%`, `31` down to `19` failed measures, `51` down to `26` errors):**
+   * Fixed Staff 2 primary voice detection inside `validator.py` (voice `"5"` is primary on piano left hand, so partial secondary voice `"6"` is valid when `"5"` fills the bar).
+   * Guarded interior whole measure rest shrinking in `_sync_sibling_parts` so a full piano left hand keeps Part 1 whole rests intact.
+   * Added complementary same staff voice rebalancing (when `homr` assigns one note to the wrong voice on the same staff, moving that single note restores both voices losslessly without changing any pitch or duration).
+   * Added secondary `<forward>` overflow clamping, orphan unclosed sub beam promotion (excluding hooks), and exact rational restoration of unmarked beamed tuplets (`3:2`, `5:4`, `6:4`, `7:4`, `9:8`, `10:8`, `11:8`, `12:8`).
+2. **Beat constrained Viterbi decoding over `homr`'s own logits (`95.72%` to `97.07%`, `19` down to `13` failed measures, `26` down to `17` errors):**
+   * By default, `homr` picks the single highest probability rhythm at each note greedily and ignores the time signature completely.
+   * When a contiguous zero gap voice still fails its bar total after Stage 1, our decoder inspects `homr`'s own top K rhythm probabilities and finds the lowest cost 1 or 2 edit fix that hits the exact time signature.
+   * Two strict safeguards prevented regressions: invalidating `EncodedSymbol._duration` after editing so `homr` never reverts changes inside `generate_xml`, checking true barline span (`pos_span`) rather than raw sum, and deferring complementary same staff voice swaps to Stage 1's lossless rebalancer.
+   * Live benchmark across all 11 real page images ran in `100.97s` vs `105.15s` greedy (essentially zero extra latency), with **`98.21%`** valid bars on vintage multi page PDFs (`383/390` measures) and zero dropped pitched notes (`2,093`).
+
+| Stage | Measures | Valid beat sum | Failed measures | Beat sum errors | Pitched notes |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `sheet-music-thing` (`MITNC-1.1`) | 461 | 90.89% | N/A | 80 | 2,039 |
+| `sheet2midi` `v0.7.1` | 444 | 93.02% | 31 | 51 | 2,092 |
+| `sheet2midi` `v0.7.2` Stage 1 | 444 | 95.72% | 19 | 26 | 2,093 |
+| **`sheet2midi` `v0.7.2` Stage 1 + Viterbi** | **444** | **97.07%** | **13** | **17** | **2,093** |
+
+Note that these numbers measure **rhythmic beat sum validity** (whether every bar adds up cleanly to its time signature), not ground truth pitch F1 against a manually engraved reference score.
+
+### What did not work (tested and cleanly reverted)
+
+We also tested **targeted staff Test Time Augmentation (TTA)** on failing staves (`clahe_sharp` contrast enhancement, `ink_lift` background normalization, `margin_zoom` vertical canvas padding, and `split_2` horizontal slicing with bar level grafting). On the exact same 11 live pages:
+
+* **Result:** fixed **0 of the 13** remaining failed measures (`13` remained `13`, `17` errors remained `17`), increased total runtime by **+64%** (`100.97s` to `165.4s`), split 1 measure on `after_the_ball` (`168` to `170`), and dropped 3 pitched notes (`bedelia` `637` to `635`, `silvery_moon` `544` to `543`).
+* **Quick diagnostic on solo brass:** enabling `solo_mode=True` on `brandt_p1` dropped accuracy from `72.7%` to `27.3%` because Brandt uses grand staff style cues on page 1; enabling `adaptive_slice=True` on `charlier_p1` dropped accuracy from `93.0%` to `81.4%`.
+* **Decision:** we cleanly reverted the ineffective `staff_tta` code instead of shipping slower code with zero accuracy gain.
+
+### Why frozen `homr` plateaus near 97.1% (and how to reach 99% offline)
+
+The last 13 failing measures (`2.93%` of `444`: `1` in `after_the_ball`, `2` in `bedelia`, `4` in `silvery_moon`, `3` in `charlier_p1`, `3` in `brandt_p1`) are genuine segmentation or token prediction misses (for example, dropped rests, merged stems, a hallucinated `backward hook` beam flag on Charlier `m18`, or dense 32nd note cadenza crowding on Brandt `m7`, `m9`, `m10`). Simple contrast tweaks cannot repair errors baked into frozen weights. Breaking past this plateau toward 99% without an LLM requires either:
+
+1. **Fine tuning the small OMR model weights** (`homr` or `SMT`) on real degraded vintage scans with a ground truth Pitch F1 + Rhythm F1 benchmark, and/or
+2. **Multi engine consensus voting** combining `homr` with a different architecture (`SMT` or `Audiveris`) only on the flagged `~3%` of measures.
+
 ## Reproducibility
 
-The structured experiment record is tracked in [experiments/2027-01-02_omr_sanitization_vs_sheet_music_thing.json](../../experiments/2027-01-02_omr_sanitization_vs_sheet_music_thing.json) and indexed in [experiments/registry.jsonl](../../experiments/registry.jsonl). All `sheet2midi` unit tests (131 passed, 1 skipped), `ruff`, `mypy`, CLI smoke checks, golden backtests (2/2), and package wheel install checks passed on this change.
+The structured experiment records are tracked in [experiments/2027-01-02_omr_sanitization_vs_sheet_music_thing.json](../../experiments/2027-01-02_omr_sanitization_vs_sheet_music_thing.json), [experiments/2027-01-02_stage1_voice_rebalance_and_tuplets.json](../../experiments/2027-01-02_stage1_voice_rebalance_and_tuplets.json), and [experiments/2027-01-02_beat_constrained_logit_decoding.json](../../experiments/2027-01-02_beat_constrained_logit_decoding.json), and indexed in [experiments/registry.jsonl](../../experiments/registry.jsonl). All `sheet2midi` unit tests (`148 passed, 1 skipped`), `ruff`, `mypy`, CLI smoke checks, golden backtests, and package wheel install checks passed on `v0.7.2`.
