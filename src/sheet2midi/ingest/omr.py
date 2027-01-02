@@ -164,6 +164,7 @@ def run_omr(
     adaptive_slice: bool = False,
     solo_mode: bool = False,
     preprocess: bool = False,
+    beat_constrained: bool | None = None,
     smt_checkpoint: Union[str, Path, None] = None,
     max_pages: int | None = None,
     progress_cb: Callable[[str, int, int], None] | None = None,
@@ -216,7 +217,7 @@ def run_omr(
     omr_conf: dict[str, Any] | None = None
     use_instrumented = (
         chosen.name == "homr"
-        and (confidence or adaptive_slice or solo_mode or preprocess)
+        and (confidence or adaptive_slice or solo_mode or preprocess or beat_constrained is True)
         and is_homr_python_available()
     )
     if use_instrumented:
@@ -226,6 +227,7 @@ def run_omr(
             adaptive_slice=adaptive_slice,
             solo_mode=solo_mode,
             preprocess=preprocess,
+            beat_constrained=(beat_constrained is not False),
             progress_cb=progress_cb,
         )
     elif isinstance(chosen, HomrBackend):
