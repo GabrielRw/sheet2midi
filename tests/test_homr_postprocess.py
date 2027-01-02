@@ -10,6 +10,7 @@ from xml.etree import ElementTree as ET
 
 from sheet2midi.ingest.homr_postprocess import (
     detect_caesuras_in_staff,
+    restore_beamed_tuplets_xml,
     restore_compound_duplets_xml,
 )
 from sheet2midi.ingest.musicxml import load_musicxml
@@ -238,6 +239,90 @@ class TestHomrPostprocess(unittest.TestCase):
         plain_n0 = perf_plain.tracks[0].notes[0]
         caesura_n0 = perf_caesura.tracks[0].notes[0]
         self.assertLess(caesura_n0.tick_off - caesura_n0.tick_on, plain_n0.tick_off - plain_n0.tick_on)
+
+    def test_restore_beamed_tuplets_3_2_and_6_4_and_9_8(self) -> None:
+        def _beamed_run(count: int, dur: int, typ: str, voice: str = "1", staff: str = "1", levels: tuple[int, ...] = (1,)) -> str:
+            parts = []
+            for idx in range(count):
+                st = "begin" if idx == 0 else ("end" if idx == count - 1 else "continue")
+                beams = "".join(f'<beam number="{lv}">{st}</beam>' for lv in levels)
+                parts.append(
+                    f"<note><pitch><step>C</step><octave>5</octave></pitch><duration>{dur}</duration>"
+                    f"<voice>{voice}</voice><type>{typ}</type><staff>{staff}</staff>{beams}</note>"
+                )
+            return "".join(parts)
+
+        # Standard 3:2 eighth triplet in 1/4 bar.
+        xml_trip = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Tpt</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>2</divisions><time><beats>1</beats><beat-type>4</beat-type></time></attributes>'
+            + _beamed_run(3, 1, "eighth")
+            + "</measure></part></score-partwise>"
+        )
+        out_trip = restore_beamed_tuplets_xml(xml_trip)
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(out_trip)
+            tf.flush()
+            self.assertTrue(validate_score(load_musicxml(tf.name)).ok)
+        r_trip = ET.fromstring(out_trip)
+        self.assertEqual(r_trip.findtext(".//divisions"), "6")
+        self.assertEqual(len(r_trip.findall(".//time-modification")), 3)
+
+        # 6:4 sixteenth sextuplet in 1/4 bar.
+        xml_sext = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Tpt</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>4</divisions><time><beats>1</beats><beat-type>4</beat-type></time></attributes>'
+            + _beamed_run(6, 1, "16th", levels=(1, 2))
+            + "</measure></part></score-partwise>"
+        )
+        out_sext = restore_beamed_tuplets_xml(xml_sext)
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(out_sext)
+            tf.flush()
+            self.assertTrue(validate_score(load_musicxml(tf.name)).ok)
+
+        # Two 9:8 nonuplets + half note in 4/4 (Brandt m4 pattern) with aligned Staff 2.
+        xml_non = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Tpt</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>8</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            + _beamed_run(9, 1, "32nd", "1", "1", (1, 2, 3))
+            + _beamed_run(9, 1, "32nd", "1", "1", (1, 2, 3))
+            + '<note><pitch><step>G</step><octave>4</octave></pitch><duration>16</duration><voice>1</voice><type>half</type><staff>1</staff></note>'
+            + "<backup><duration>34</duration></backup>"
+            + _beamed_run(9, 1, "32nd", "5", "2", (1, 2, 3))
+            + _beamed_run(9, 1, "32nd", "5", "2", (1, 2, 3))
+            + '<note><pitch><step>G</step><octave>4</octave></pitch><duration>16</duration><voice>5</voice><type>half</type><staff>2</staff></note>'
+            + "</measure></part></score-partwise>"
+        )
+        out_non = restore_beamed_tuplets_xml(xml_non)
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(out_non)
+            tf.flush()
+            rep = validate_score(load_musicxml(tf.name))
+            self.assertTrue(rep.ok, f"Expected valid 9:8 measure, got {rep.errors}")
+        r_non = ET.fromstring(out_non)
+        self.assertEqual(r_non.findtext(".//divisions"), "72")
+        self.assertEqual(r_non.findtext(".//backup/duration"), "288")
+
+    def test_restore_beamed_tuplets_leaves_valid_and_excessive_scale_untouched(self) -> None:
+        xml_valid = (
+            '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Tpt</part-name></score-part></part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>'
+            '<note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><beam number="1">begin</beam></note>'
+            '<note><pitch><step>D</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><beam number="1">continue</beam></note>'
+            '<note><pitch><step>E</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><beam number="1">end</beam></note>'
+            '<note><pitch><step>F</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>'
+            "</measure></part></score-partwise>"
+        )
+        self.assertEqual(restore_beamed_tuplets_xml(xml_valid), xml_valid)
 
 
 if __name__ == "__main__":

@@ -183,6 +183,67 @@ def _primary_voice_quarters(measure: ET.Element, divisions: int) -> Fraction | N
     return Fraction(voice_max[first_key], divisions)
 
 
+def _measure_max_staff_quarters(measure: ET.Element, divisions: int) -> Fraction | None:
+    """Compute the maximum cursor end in quarter notes across all voices and staves."""
+    if divisions <= 0:
+        return None
+    cursor = 0
+    max_end = 0
+    saw_event = False
+    for ch in measure:
+        tag = _strip_ns(ch.tag)
+        if tag == "backup":
+            dur = _parse_int(_child_text(ch, "duration"), 0) or 0
+            cursor = max(0, cursor - dur)
+        elif tag == "forward":
+            dur = _parse_int(_child_text(ch, "duration"), 0) or 0
+            cursor += dur
+        elif tag == "note":
+            if _find_child(ch, "grace") is not None or _find_child(ch, "chord") is not None:
+                continue
+            d_el = _find_child(ch, "duration")
+            dur = _parse_int(d_el.text if d_el is not None else None, 0) or 0
+            end = cursor + dur
+            cursor = end
+            max_end = max(max_end, end)
+            saw_event = True
+    if not saw_event:
+        return None
+    return Fraction(max_end, divisions)
+
+
+def _measure_has_structural_barline(measure: ET.Element, *, location: str | None = None) -> bool:
+    for bl in _find_children(measure, "barline"):
+        bl_loc = (bl.get("location") or "right").strip().lower()
+        if location is not None and bl_loc != location:
+            continue
+        style = (_child_text(bl, "bar-style") or "").strip().lower()
+        if style in ("light-light", "light-heavy", "heavy-light"):
+            return True
+        if _find_child(bl, "repeat") is not None:
+            return True
+    return False
+
+
+def _is_partial_bar_boundary(part_measures: list[list[ET.Element]], m_idx: int, common_len: int) -> bool:
+    if m_idx == 0 or m_idx == common_len - 1:
+        return True
+    for ms in part_measures:
+        if _measure_has_structural_barline(ms[m_idx]):
+            return True
+        if m_idx > 0 and _measure_has_structural_barline(ms[m_idx - 1], location="right"):
+            return True
+        if m_idx + 1 < common_len and _measure_has_structural_barline(ms[m_idx + 1], location="left"):
+            return True
+    return False
+
+
+def _primary_voice_id(voices: set[str]) -> str | None:
+    if not voices:
+        return None
+    return min(voices, key=lambda v: (0, int(v)) if v.isdigit() else (1, v))
+
+
 def _merge_and_order_attributes(measure: ET.Element) -> None:
     """Merge leading <attributes> blocks and order child tags to match MusicXML schema."""
     leading_attrs: list[ET.Element] = []
@@ -535,14 +596,19 @@ def _sync_sibling_parts(root: ET.Element) -> None:
         for p_idx, ms in enumerate(part_measures):
             m = ms[m_idx]
             if not _is_whole_measure_rest_only(m):
-                q = _primary_voice_quarters(m, part_divs[p_idx])
+                q = _measure_max_staff_quarters(m, part_divs[p_idx])
                 if q is not None and q > 0:
                     non_whole_durs.append(q)
 
-        # Pick canonical bar duration for whole measure rests: sibling pickup/split duration if underfull.
+        # Pick canonical bar duration for whole measure rests: shrink only at a genuine
+        # pickup, final bar, or structural barline boundary when every active sibling is short.
         target_q = expected_q
         underfull_durs = [q for q in non_whole_durs if q < expected_q]
-        if underfull_durs and len(underfull_durs) == len(non_whole_durs):
+        if (
+            underfull_durs
+            and len(underfull_durs) == len(non_whole_durs)
+            and _is_partial_bar_boundary(part_measures, m_idx, common_len)
+        ):
             target_q = Counter(underfull_durs).most_common(1)[0][0]
 
         for p_idx, ms in enumerate(part_measures):
@@ -673,6 +739,740 @@ def _repair_spurious_forwards_in_part(part: ET.Element) -> None:
                             bd_el.text = str(new_b)
 
 
+_STEP_TO_SEMITONE: dict[str, int] = {
+    "C": 0,
+    "D": 2,
+    "E": 4,
+    "F": 5,
+    "G": 7,
+    "A": 9,
+    "B": 11,
+}
+
+_PROMOTE_NOTE_TYPE: dict[str, str] = {
+    "16th": "eighth",
+    "32nd": "16th",
+    "64th": "32nd",
+}
+
+
+def _note_midi_approx(note_el: ET.Element) -> float | None:
+    p_el = _find_child(note_el, "pitch")
+    if p_el is None:
+        return None
+    step = (_child_text(p_el, "step") or "").strip().upper()
+    octave = _parse_int(_child_text(p_el, "octave"))
+    if step not in _STEP_TO_SEMITONE or octave is None:
+        return None
+    alter = _parse_int(_child_text(p_el, "alter"), 0) or 0
+    return float((octave + 1) * 12 + _STEP_TO_SEMITONE[step] + alter)
+
+
+@dataclass
+class _AtomicEventGroup:
+    graces: list[ET.Element]
+    main_note: ET.Element
+    chords: list[ET.Element]
+    duration: int
+    onset: int
+    had_internal_backup_after: bool = False
+    is_rest: bool = False
+    mean_midi: float | None = None
+
+
+def _build_event_group(
+    graces: list[ET.Element],
+    main_note: ET.Element,
+    chords: list[ET.Element],
+    duration: int,
+    onset: int,
+) -> _AtomicEventGroup:
+    is_rest = _find_child(main_note, "rest") is not None
+    midis: list[float] = []
+    if not is_rest:
+        for nel in [main_note, *chords]:
+            m_val = _note_midi_approx(nel)
+            if m_val is not None:
+                midis.append(m_val)
+    mean_midi = sum(midis) / len(midis) if midis else None
+    return _AtomicEventGroup(
+        graces=graces,
+        main_note=main_note,
+        chords=chords,
+        duration=duration,
+        onset=onset,
+        is_rest=is_rest,
+        mean_midi=mean_midi,
+    )
+
+
+def _voice_mean_midi(events: list[_AtomicEventGroup], *, exclude: _AtomicEventGroup | None = None) -> float | None:
+    vals = [ev.mean_midi for ev in events if ev is not exclude and ev.mean_midi is not None]
+    if not vals:
+        return None
+    return sum(vals) / len(vals)
+
+
+def _strip_beams(note_el: ET.Element) -> None:
+    for b in list(_find_children(note_el, "beam")):
+        note_el.remove(b)
+
+
+def _clean_orphaned_beams(events: list[_AtomicEventGroup]) -> None:
+    """Drop broken level 1 beam states left after removing a note from a beamed group."""
+    # Collect level 1 beam states for non rest events
+    for idx, ev in enumerate(events):
+        b1 = next((b for b in _find_children(ev.main_note, "beam") if b.get("number", "1") == "1"), None)
+        if b1 is None:
+            continue
+        state = (b1.text or "").strip().lower()
+        prev_b1 = None
+        if idx > 0:
+            prev_el = next((b for b in _find_children(events[idx - 1].main_note, "beam") if b.get("number", "1") == "1"), None)
+            prev_b1 = (prev_el.text or "").strip().lower() if prev_el is not None else None
+        next_b1 = None
+        if idx + 1 < len(events):
+            next_el = next((b for b in _find_children(events[idx + 1].main_note, "beam") if b.get("number", "1") == "1"), None)
+            next_b1 = (next_el.text or "").strip().lower() if next_el is not None else None
+
+        if state == "begin" and next_b1 not in ("continue", "end"):
+            _strip_beams(ev.main_note)
+        elif state == "end" and prev_b1 not in ("begin", "continue"):
+            _strip_beams(ev.main_note)
+        elif state == "continue":
+            if prev_b1 not in ("begin", "continue") and next_b1 not in ("continue", "end"):
+                _strip_beams(ev.main_note)
+            elif prev_b1 not in ("begin", "continue"):
+                b1.text = "begin"
+            elif next_b1 not in ("continue", "end"):
+                b1.text = "end"
+
+
+def _set_note_voice(note_el: ET.Element, voice_id: str) -> None:
+    v_el = _find_child(note_el, "voice")
+    if v_el is None:
+        v_el = ET.SubElement(note_el, "voice")
+    v_el.text = voice_id
+
+
+def _score_rebalance_candidate(
+    pair: tuple[int, _AtomicEventGroup],
+    *,
+    expected_ticks: int,
+    over_events: list[_AtomicEventGroup],
+    over_fwds: list[tuple[int, int]],
+    under_mean: float | None,
+) -> tuple[float, int]:
+    idx, ev = pair
+    score = 0.0
+    ev_end = ev.onset + ev.duration
+    # Strongest signal: v_under has a <forward> gap overlapping or touching ev.onset.
+    for f_start, f_dur in over_fwds:
+        f_end = f_start + f_dur
+        if ev.onset < f_end and ev_end > f_start:
+            score += 100.0
+            break
+        if ev.onset == f_end or ev_end == f_start:
+            score += 40.0
+            break
+    # Internal backup right after event strongly indicates overlapping voice assignment.
+    if ev.had_internal_backup_after:
+        score += 50.0
+    # Event starting at or past expected_ticks overflows the bar tail.
+    if ev.onset >= expected_ticks:
+        score += 30.0
+    elif ev_end > expected_ticks:
+        score += 20.0
+    # Pitch proximity to v_under vs remaining v_over notes.
+    over_mean = _voice_mean_midi(over_events, exclude=ev)
+    if ev.mean_midi is not None and under_mean is not None and over_mean is not None:
+        d_under = abs(ev.mean_midi - under_mean)
+        d_over = abs(ev.mean_midi - over_mean)
+        score += max(-15.0, min(15.0, d_over - d_under))
+    # Prefer pitched notes over rests on exact ties.
+    if not ev.is_rest:
+        score += 1.0
+    return (score, idx)
+
+
+def _flush_voice_run(
+    elems: list[ET.Element],
+    start_c: int,
+    end_c: int,
+    *,
+    voice_order: list[tuple[str, str]],
+    voice_events: dict[tuple[str, str], list[_AtomicEventGroup]],
+    voice_forwards: dict[tuple[str, str], list[tuple[int, int]]],
+    voice_raw_elems: dict[tuple[str, str], list[list[ET.Element]]],
+    voice_raw_spans: dict[tuple[str, str], int],
+) -> None:
+    if not elems:
+        return
+    vs_counts: Counter[tuple[str, str]] = Counter()
+    for el in elems:
+        if _strip_ns(el.tag) == "note":
+            v = (_child_text(el, "voice") or "1").strip()
+            s = (_child_text(el, "staff") or "1").strip()
+            vs_counts[(v, s)] += 1
+    if not vs_counts:
+        return
+    run_vs = vs_counts.most_common(1)[0][0]
+    if run_vs not in voice_order:
+        voice_order.append(run_vs)
+        voice_events[run_vs] = []
+        voice_forwards[run_vs] = []
+        voice_raw_elems[run_vs] = []
+        voice_raw_spans[run_vs] = 0
+    elif voice_events[run_vs]:
+        voice_events[run_vs][-1].had_internal_backup_after = True
+
+    voice_raw_elems[run_vs].append(elems)
+    voice_raw_spans[run_vs] = max(voice_raw_spans[run_vs], end_c)
+
+    local_c = start_c
+    pending_graces: list[ET.Element] = []
+    cur_group: _AtomicEventGroup | None = None
+    for el in elems:
+        tag = _strip_ns(el.tag)
+        if tag == "forward":
+            if cur_group is not None:
+                voice_events[run_vs].append(cur_group)
+                cur_group = None
+            fd = _parse_int(_child_text(el, "duration"), 0) or 0
+            if fd > 0:
+                voice_forwards[run_vs].append((local_c, fd))
+            local_c += fd
+        elif tag == "note":
+            if _find_child(el, "grace") is not None:
+                pending_graces.append(el)
+            elif _find_child(el, "chord") is not None:
+                if cur_group is not None:
+                    cur_group.chords.append(el)
+                    if not cur_group.is_rest:
+                        midis = [
+                            mv
+                            for nel in [cur_group.main_note, *cur_group.chords]
+                            if (mv := _note_midi_approx(nel)) is not None
+                        ]
+                        cur_group.mean_midi = sum(midis) / len(midis) if midis else None
+            else:
+                if cur_group is not None:
+                    voice_events[run_vs].append(cur_group)
+                dur = _parse_int(_child_text(el, "duration"), 0) or 0
+                cur_group = _build_event_group(pending_graces, el, [], dur, local_c)
+                pending_graces = []
+                local_c += dur
+    if cur_group is not None:
+        voice_events[run_vs].append(cur_group)
+
+
+def _rebalance_same_staff_voices_in_part(part: ET.Element) -> None:
+    """Rebalance complementary same staff voice pairs whose note sums equal 2 * expected_ticks.
+
+    When homr assigns a note to the wrong voice on the same staff (for example v1 is over by
+    one eighth note while v2 is short by one eighth note), moving that single matching atomic
+    event group restores exact bar arithmetic across both voices without altering any pitch or
+    written duration.
+    """
+    cur_div = 1
+    cur_time = (4, 4)
+    for m in _find_children(part, "measure"):
+        attr = _find_child(m, "attributes")
+        if attr is not None:
+            d_el = _find_child(attr, "divisions")
+            if d_el is not None:
+                d_val = _parse_int(d_el.text)
+                if d_val and d_val > 0:
+                    cur_div = d_val
+            t_el = _find_child(attr, "time")
+            if t_el is not None:
+                parsed_t = _parse_time_element(t_el)
+                if parsed_t is not None:
+                    cur_time = parsed_t
+
+        expected_frac = _measure_expected_quarters(*cur_time) * cur_div
+        if expected_frac.denominator != 1:
+            continue
+        expected_ticks = int(expected_frac)
+        if expected_ticks <= 0:
+            continue
+
+        # Parse measure children into leading, trailing, floating annotations, and voice runs.
+        children = list(m)
+        leading: list[ET.Element] = []
+        trailing: list[ET.Element] = []
+        floating_meta: list[ET.Element] = []
+
+        start_idx = 0
+        while start_idx < len(children):
+            tag = _strip_ns(children[start_idx].tag)
+            if tag in ("note", "backup", "forward"):
+                break
+            leading.append(children[start_idx])
+            start_idx += 1
+
+        end_idx = len(children)
+        while end_idx > start_idx:
+            tag = _strip_ns(children[end_idx - 1].tag)
+            if tag in ("note", "backup", "forward"):
+                break
+            if tag == "barline":
+                trailing.insert(0, children[end_idx - 1])
+                end_idx -= 1
+            else:
+                floating_meta.insert(0, children[end_idx - 1])
+                end_idx -= 1
+
+        raw_runs: list[tuple[list[ET.Element], bool]] = []
+        cur_run: list[ET.Element] = []
+        for ch in children[start_idx:end_idx]:
+            tag = _strip_ns(ch.tag)
+            if tag == "backup":
+                raw_runs.append((cur_run, True))
+                cur_run = []
+            elif tag in ("note", "forward"):
+                cur_run.append(ch)
+            else:
+                floating_meta.append(ch)
+        if cur_run:
+            raw_runs.append((cur_run, False))
+
+        # Parse each raw run preserving exact original elements for untouched runs.
+        cursor = 0
+        voice_order: list[tuple[str, str]] = []
+        voice_events: dict[tuple[str, str], list[_AtomicEventGroup]] = {}
+        voice_forwards: dict[tuple[str, str], list[tuple[int, int]]] = {}
+        voice_raw_elems: dict[tuple[str, str], list[list[ET.Element]]] = {}
+        voice_raw_spans: dict[tuple[str, str], int] = {}
+
+        # Track backup durations to compute accurate onsets across runs.
+        body_elems = children[start_idx:end_idx]
+        cursor = 0
+        run_elems: list[ET.Element] = []
+        run_start_cursor = 0
+
+        for ch in body_elems:
+            tag = _strip_ns(ch.tag)
+            if tag == "backup":
+                _flush_voice_run(
+                    run_elems,
+                    run_start_cursor,
+                    cursor,
+                    voice_order=voice_order,
+                    voice_events=voice_events,
+                    voice_forwards=voice_forwards,
+                    voice_raw_elems=voice_raw_elems,
+                    voice_raw_spans=voice_raw_spans,
+                )
+                run_elems = []
+                bd = _parse_int(_child_text(ch, "duration"), 0) or 0
+                cursor = max(0, cursor - bd)
+                run_start_cursor = cursor
+            elif tag == "forward":
+                fd = _parse_int(_child_text(ch, "duration"), 0) or 0
+                run_elems.append(ch)
+                cursor += fd
+            elif tag == "note":
+                run_elems.append(ch)
+                if _find_child(ch, "grace") is None and _find_child(ch, "chord") is None:
+                    cursor += _parse_int(_child_text(ch, "duration"), 0) or 0
+        _flush_voice_run(
+            run_elems,
+            run_start_cursor,
+            cursor,
+            voice_order=voice_order,
+            voice_events=voice_events,
+            voice_forwards=voice_forwards,
+            voice_raw_elems=voice_raw_elems,
+            voice_raw_spans=voice_raw_spans,
+        )
+
+        # Group voices by staff and search for strictly complementary (over, under) pairs.
+        by_staff: dict[str, list[tuple[str, str]]] = {}
+        for vs in voice_order:
+            by_staff.setdefault(vs[1], []).append(vs)
+
+        modified_voices: set[tuple[str, str]] = set()
+        for _staff, staff_vs_list in by_staff.items():
+            if len(staff_vs_list) < 2:
+                continue
+            note_sums = {vs: sum(ev.duration for ev in voice_events[vs]) for vs in staff_vs_list}
+            # Skip any staff with non positive event sums or already balanced voices.
+            over_vs = [vs for vs in staff_vs_list if note_sums[vs] > expected_ticks]
+            under_vs = [vs for vs in staff_vs_list if 0 < note_sums[vs] < expected_ticks]
+            if not over_vs or not under_vs:
+                continue
+
+            for v_over in over_vs:
+                if v_over in modified_voices:
+                    continue
+                excess = note_sums[v_over] - expected_ticks
+                for v_under in under_vs:
+                    if v_under in modified_voices:
+                        continue
+                    deficit = expected_ticks - note_sums[v_under]
+                    if excess != deficit:
+                        continue
+                    # Do not move notes if any note in v_over has a tie or tuplet time modification.
+                    candidates = [
+                        (idx, ev)
+                        for idx, ev in enumerate(voice_events[v_over])
+                        if ev.duration == excess
+                        and _find_child(ev.main_note, "time-modification") is None
+                        and not _find_children(ev.main_note, "tie")
+                    ]
+                    if not candidates:
+                        continue
+
+                    under_mean = _voice_mean_midi(voice_events[v_under])
+                    over_fwds = voice_forwards[v_under]
+                    best_idx, best_ev = max(
+                        candidates,
+                        key=lambda pair: _score_rebalance_candidate(
+                            pair,
+                            expected_ticks=expected_ticks,
+                            over_events=voice_events[v_over],
+                            over_fwds=over_fwds,
+                            under_mean=under_mean,
+                        ),
+                    )
+                    voice_events[v_over].pop(best_idx)
+                    _clean_orphaned_beams(voice_events[v_over])
+
+                    for nel in [*best_ev.graces, best_ev.main_note, *best_ev.chords]:
+                        _set_note_voice(nel, v_under[0])
+                        _strip_beams(nel)
+
+                    # Insert moved event into v_under in chronological onset order.
+                    insert_pos = len(voice_events[v_under])
+                    for u_idx, u_ev in enumerate(voice_events[v_under]):
+                        if u_ev.onset > best_ev.onset:
+                            insert_pos = u_idx
+                            break
+                    voice_events[v_under].insert(insert_pos, best_ev)
+                    modified_voices.add(v_over)
+                    modified_voices.add(v_under)
+                    break
+
+        if not modified_voices:
+            continue
+
+        # Rebuild measure children cleanly with exact <backup> alignment between voice runs.
+        for ch in list(m):
+            m.remove(ch)
+        for el in leading:
+            m.append(el)
+        for el in floating_meta:
+            m.append(el)
+
+        emitted_any = False
+        prev_span = 0
+        for vs in voice_order:
+            if emitted_any and prev_span > 0:
+                bk = ET.Element("backup")
+                ET.SubElement(bk, "duration").text = str(prev_span)
+                m.append(bk)
+
+            if vs in modified_voices:
+                run_span = 0
+                for ev in voice_events[vs]:
+                    for g in ev.graces:
+                        m.append(g)
+                    m.append(ev.main_note)
+                    for ch_el in ev.chords:
+                        m.append(ch_el)
+                    run_span += ev.duration
+                prev_span = run_span
+                emitted_any = True
+            else:
+                segments = voice_raw_elems[vs]
+                cur_c = 0
+                max_c = 0
+                for seg_idx, seg in enumerate(segments):
+                    if seg_idx > 0 and cur_c > 0:
+                        bk = ET.Element("backup")
+                        ET.SubElement(bk, "duration").text = str(cur_c)
+                        m.append(bk)
+                        cur_c = 0
+                    for el in seg:
+                        m.append(el)
+                        tag = _strip_ns(el.tag)
+                        if tag == "forward":
+                            cur_c += _parse_int(_child_text(el, "duration"), 0) or 0
+                        elif tag == "note":
+                            if _find_child(el, "grace") is None and _find_child(el, "chord") is None:
+                                cur_c += _parse_int(_child_text(el, "duration"), 0) or 0
+                    max_c = max(max_c, cur_c)
+                # Return cursor to 0 relative to end of last segment: <backup> uses cur_c.
+                prev_span = cur_c if cur_c > 0 else max_c
+                emitted_any = True
+
+        for el in trailing:
+            m.append(el)
+
+
+def _clamp_secondary_voice_forward_overflow_in_part(part: ET.Element) -> None:
+    """Trim overflowing <forward> padding inside secondary voices without altering note durations."""
+    cur_div = 1
+    cur_time = (4, 4)
+    for m in _find_children(part, "measure"):
+        attr = _find_child(m, "attributes")
+        if attr is not None:
+            d_el = _find_child(attr, "divisions")
+            if d_el is not None:
+                d_val = _parse_int(d_el.text)
+                if d_val and d_val > 0:
+                    cur_div = d_val
+            t_el = _find_child(attr, "time")
+            if t_el is not None:
+                parsed_t = _parse_time_element(t_el)
+                if parsed_t is not None:
+                    cur_time = parsed_t
+
+        expected_frac = _measure_expected_quarters(*cur_time) * cur_div
+        if expected_frac.denominator != 1:
+            continue
+        expected_ticks = int(expected_frac)
+        if expected_ticks <= 0:
+            continue
+
+        # Identify primary voice per staff in this measure.
+        staff_voices: dict[str, set[str]] = {}
+        for ch in m:
+            if _strip_ns(ch.tag) == "note":
+                v = (_child_text(ch, "voice") or "1").strip()
+                s = (_child_text(ch, "staff") or "1").strip()
+                staff_voices.setdefault(s, set()).add(v)
+        primary_by_staff = {s: _primary_voice_id(vs) for s, vs in staff_voices.items()}
+
+        runs: list[tuple[list[ET.Element], ET.Element | None]] = []
+        cur_run: list[ET.Element] = []
+        for ch in list(m):
+            if _strip_ns(ch.tag) == "backup":
+                runs.append((cur_run, ch))
+                cur_run = []
+            else:
+                cur_run.append(ch)
+        runs.append((cur_run, None))
+
+        for run_elems, following_backup in runs:
+            note_ticks = 0
+            fwd_ticks = 0
+            fwd_elems: list[ET.Element] = []
+            vs_counts: Counter[tuple[str, str]] = Counter()
+            for el in run_elems:
+                tag = _strip_ns(el.tag)
+                if tag == "note":
+                    v = (_child_text(el, "voice") or "1").strip()
+                    s = (_child_text(el, "staff") or "1").strip()
+                    vs_counts[(v, s)] += 1
+                    if _find_child(el, "grace") is not None or _find_child(el, "chord") is not None:
+                        continue
+                    note_ticks += _parse_int(_child_text(el, "duration"), 0) or 0
+                elif tag == "forward":
+                    dur = _parse_int(_child_text(el, "duration"), 0) or 0
+                    if dur > 0:
+                        fwd_ticks += dur
+                        fwd_elems.append(el)
+
+            if not vs_counts or fwd_ticks <= 0:
+                continue
+            run_v, run_s = vs_counts.most_common(1)[0][0]
+            if primary_by_staff.get(run_s) == run_v:
+                continue
+            span = note_ticks + fwd_ticks
+            if note_ticks <= expected_ticks and span > expected_ticks:
+                overflow = span - expected_ticks
+                if overflow > fwd_ticks:
+                    continue
+                remaining = overflow
+                for fe in fwd_elems:
+                    if remaining <= 0:
+                        break
+                    fd_el = _find_child(fe, "duration")
+                    if fd_el is None:
+                        continue
+                    cur_fd = _parse_int(fd_el.text, 0) or 0
+                    cut = min(cur_fd, remaining)
+                    new_fd = cur_fd - cut
+                    remaining -= cut
+                    if new_fd == 0:
+                        m.remove(fe)
+                    else:
+                        fd_el.text = str(new_fd)
+                if following_backup is not None and overflow > 0:
+                    bd_el = _find_child(following_backup, "duration")
+                    if bd_el is not None:
+                        old_b = _parse_int(bd_el.text, 0) or 0
+                        new_b = max(0, old_b - overflow)
+                        if new_b == 0:
+                            m.remove(following_backup)
+                        else:
+                            bd_el.text = str(new_b)
+
+
+def _repair_orphan_subbeam_notes_in_part(part: ET.Element) -> None:
+    """Repair a single note misread one subdivision too short with an unclosed sub beam."""
+    cur_div = 1
+    cur_time = (4, 4)
+    for m in _find_children(part, "measure"):
+        attr = _find_child(m, "attributes")
+        if attr is not None:
+            d_el = _find_child(attr, "divisions")
+            if d_el is not None:
+                d_val = _parse_int(d_el.text)
+                if d_val and d_val > 0:
+                    cur_div = d_val
+            t_el = _find_child(attr, "time")
+            if t_el is not None:
+                parsed_t = _parse_time_element(t_el)
+                if parsed_t is not None:
+                    cur_time = parsed_t
+
+        expected_frac = _measure_expected_quarters(*cur_time) * cur_div
+        if expected_frac.denominator != 1:
+            continue
+        expected_ticks = int(expected_frac)
+        if expected_ticks <= 0:
+            continue
+
+        runs: list[tuple[list[ET.Element], ET.Element | None]] = []
+        cur_run: list[ET.Element] = []
+        for ch in list(m):
+            if _strip_ns(ch.tag) == "backup":
+                runs.append((cur_run, ch))
+                cur_run = []
+            else:
+                cur_run.append(ch)
+        runs.append((cur_run, None))
+
+        for run_elems, following_backup in runs:
+            note_ticks = 0
+            fwd_ticks = 0
+            main_notes: list[tuple[ET.Element, list[ET.Element], int]] = []
+            last_entry: tuple[ET.Element, list[ET.Element], int] | None = None
+            for el in run_elems:
+                tag = _strip_ns(el.tag)
+                if tag == "forward":
+                    fwd_ticks += _parse_int(_child_text(el, "duration"), 0) or 0
+                elif tag == "note":
+                    if _find_child(el, "grace") is not None:
+                        continue
+                    if _find_child(el, "chord") is not None:
+                        if last_entry is not None:
+                            last_entry[1].append(el)
+                        continue
+                    dur = _parse_int(_child_text(el, "duration"), 0) or 0
+                    note_ticks += dur
+                    last_entry = (el, [], dur)
+                    main_notes.append(last_entry)
+
+            if note_ticks >= expected_ticks or (note_ticks + fwd_ticks) >= expected_ticks:
+                continue
+            deficit = expected_ticks - note_ticks
+
+            # Segment main notes into level 1 beam groups (begin .. end).
+            beam_groups: list[list[tuple[ET.Element, list[ET.Element], int]]] = []
+            cur_group: list[tuple[ET.Element, list[ET.Element], int]] = []
+            for entry in main_notes:
+                b1 = next((b for b in _find_children(entry[0], "beam") if b.get("number", "1") == "1"), None)
+                state = (b1.text or "").strip().lower() if b1 is not None else ""
+                if state == "begin":
+                    cur_group = [entry]
+                elif state == "continue" and cur_group:
+                    cur_group.append(entry)
+                elif state == "end" and cur_group:
+                    cur_group.append(entry)
+                    beam_groups.append(cur_group)
+                    cur_group = []
+                else:
+                    cur_group = []
+
+            candidates: list[tuple[ET.Element, list[ET.Element], int, list[ET.Element]]] = []
+            for grp in beam_groups:
+                if len(grp) < 2:
+                    continue
+                for g_idx, (nel, chords, dur) in enumerate(grp):
+                    if dur != deficit or dur <= 0:
+                        continue
+                    if _find_child(nel, "rest") is not None:
+                        continue
+                    if _find_child(nel, "time-modification") is not None:
+                        continue
+                    if _find_child(nel, "dot") is not None:
+                        continue
+                    t_el = _find_child(nel, "type")
+                    t_text = (t_el.text or "").strip().lower() if t_el is not None else ""
+                    if t_text not in _PROMOTE_NOTE_TYPE:
+                        continue
+                    # Require at least one immediate neighbor in the same group with duration 2 * dur.
+                    has_double_neighbor = False
+                    for nb_idx in (g_idx - 1, g_idx + 1):
+                        if 0 <= nb_idx < len(grp) and grp[nb_idx][2] == 2 * dur:
+                            has_double_neighbor = True
+                            break
+                    if not has_double_neighbor:
+                        continue
+
+                    # Require a dangling higher level beam (k >= 2) not matched in this beam group.
+                    dangling: list[ET.Element] = []
+                    for b in _find_children(nel, "beam"):
+                        b_num = _parse_int(b.get("number"), 1) or 1
+                        if b_num < 2:
+                            continue
+                        b_state = (b.text or "").strip().lower()
+                        if b_state == "begin":
+                            # Look ahead for continue/end at the same level.
+                            matched = False
+                            for j in range(g_idx + 1, len(grp)):
+                                nb_b = next(
+                                    (bb for bb in _find_children(grp[j][0], "beam") if (_parse_int(bb.get("number"), 1) or 1) == b_num),
+                                    None,
+                                )
+                                if nb_b is not None and (nb_b.text or "").strip().lower() in ("continue", "end"):
+                                    matched = True
+                                    break
+                            if not matched:
+                                dangling.append(b)
+                        elif b_state == "end":
+                            matched = False
+                            for j in range(g_idx - 1, -1, -1):
+                                nb_b = next(
+                                    (bb for bb in _find_children(grp[j][0], "beam") if (_parse_int(bb.get("number"), 1) or 1) == b_num),
+                                    None,
+                                )
+                                if nb_b is not None and (nb_b.text or "").strip().lower() in ("begin", "continue"):
+                                    matched = True
+                                    break
+                            if not matched:
+                                dangling.append(b)
+
+                    if dangling:
+                        candidates.append((nel, chords, dur, dangling))
+
+            if len(candidates) != 1:
+                continue
+            nel, chords, dur, dangling = candidates[0]
+            new_dur = dur * 2
+            for target in [nel, *chords]:
+                d_el = _find_child(target, "duration")
+                if d_el is not None:
+                    d_el.text = str(new_dur)
+                t_el = _find_child(target, "type")
+                if t_el is not None:
+                    old_t = (t_el.text or "").strip().lower()
+                    if old_t in _PROMOTE_NOTE_TYPE:
+                        t_el.text = _PROMOTE_NOTE_TYPE[old_t]
+            for b in dangling:
+                if b in list(nel):
+                    nel.remove(b)
+            if following_backup is not None:
+                bd_el = _find_child(following_backup, "duration")
+                if bd_el is not None:
+                    old_b = _parse_int(bd_el.text, 0) or 0
+                    bd_el.text = str(old_b + deficit)
+
+
 def sanitize_musicxml_tree(root: ET.Element) -> ET.Element:
     """Apply clean room structural sanitization passes in place to a MusicXML Element tree."""
     for part in _find_children(root, "part"):
@@ -688,6 +1488,9 @@ def sanitize_musicxml_tree(root: ET.Element) -> ET.Element:
 
     for part in _find_children(root, "part"):
         _repair_spurious_forwards_in_part(part)
+        _rebalance_same_staff_voices_in_part(part)
+        _clamp_secondary_voice_forward_overflow_in_part(part)
+        _repair_orphan_subbeam_notes_in_part(part)
         for idx, m in enumerate(_find_children(part, "measure"), start=1):
             m.set("number", str(idx))
 
@@ -702,9 +1505,19 @@ def sanitize_musicxml(xml_str: str) -> str:
 
 
 def postprocess_homr_musicxml(xml_str: str) -> str:
-    """Run structural sanitization followed by compound duplet restoration on homr MusicXML."""
+    """Run structural sanitization, compound duplet restoration, and beamed tuplet restoration."""
+    from .homr_postprocess import restore_beamed_tuplets_xml
+
     sanitized = sanitize_musicxml(xml_str)
-    return restore_compound_duplets_xml(sanitized)
+    with_duplets = restore_compound_duplets_xml(sanitized)
+    with_tuplets = restore_beamed_tuplets_xml(with_duplets)
+    if with_tuplets != with_duplets:
+        root = ET.fromstring(with_tuplets)
+        for part in _find_children(root, "part"):
+            _repair_spurious_forwards_in_part(part)
+            _clamp_secondary_voice_forward_overflow_in_part(part)
+        return ET.tostring(root, encoding="unicode", xml_declaration=True)
+    return with_tuplets
 
 
 @dataclass

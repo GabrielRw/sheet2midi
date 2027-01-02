@@ -2,3 +2,4 @@
 {"experiment_id": "2026-12-31_smt_vintage_v1_grandstaff", "date": "2026-12-31", "model_version": "smt_vintage_v1", "seed": 42, "manifest": "experiments/2026-12-31_smt_vintage_v1_grandstaff.json"}
 {"experiment_id": "2026-12-31_smt_monophonic_vintage_v1", "date": "2026-12-31", "model_version": "smt_monophonic_vintage_v1", "seed": 42, "manifest": "experiments/2026-12-31_smt_monophonic_vintage_v1.json"}
 {"experiment_id": "2027-01-02_omr_sanitization_vs_sheet_music_thing", "date": "2027-01-02", "model_version": "sheet2midi-0.7.1-homr-sanitize-v2", "seed": 0, "manifest": "experiments/2027-01-02_omr_sanitization_vs_sheet_music_thing.json"}
+{"experiment_id": "2027-01-02_stage1_voice_rebalance_and_tuplets", "date": "2027-01-02", "model_version": "sheet2midi-0.7.1-stage1-sanitize-v3", "seed": 0, "manifest": "experiments/2027-01-02_stage1_voice_rebalance_and_tuplets.json"}

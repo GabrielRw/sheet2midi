@@ -517,5 +517,164 @@ class TestPdfRenderSafetyAndParchment(unittest.TestCase):
         self.assertIsNone(_try_smooth_single_scan_image(page_skew, 600, 800))
 
 
+class TestStage1SanitizerUpgrades(unittest.TestCase):
+    def test_sync_sibling_parts_does_not_shrink_interior_rest_when_staff2_full(self) -> None:
+        xml = _wrap_score(
+            '<score-part id="P1"><part-name>Voice</part-name></score-part>'
+            '<score-part id="P2"><part-name>Piano</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>'
+            + _note_xml("C", 5, 4, "whole")
+            + "</measure>"
+            '<measure number="2"><note><rest measure="yes"/><duration>2</duration><voice>1</voice><staff>1</staff></note></measure>'
+            '<measure number="3">' + _note_xml("D", 5, 4, "whole") + "</measure>"
+            "</part>"
+            '<part id="P2">'
+            '<measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            + _note_xml("C", 5, 4, "whole", "1", "1")
+            + "<backup><duration>4</duration></backup>"
+            + _note_xml("C", 3, 4, "whole", "5", "2")
+            + "</measure>"
+            '<measure number="2">'
+            + _note_xml("A", 5, 2, "half", "1", "1")
+            + "<backup><duration>2</duration></backup>"
+            + _note_xml("C", 3, 4, "whole", "5", "2")
+            + "</measure>"
+            '<measure number="3">'
+            + _note_xml("G", 4, 4, "whole", "1", "1")
+            + "<backup><duration>4</duration></backup>"
+            + _note_xml("G", 2, 4, "whole", "5", "2")
+            + "</measure>"
+            "</part>",
+        )
+        root = ET.fromstring(sanitize_musicxml(xml))
+        p1_m2 = root.find("part[@id='P1']/measure[@number='2']/note/duration")
+        self.assertIsNotNone(p1_m2)
+        assert p1_m2 is not None
+        self.assertEqual(p1_m2.text, "4")
+
+    def test_rebalance_same_staff_voices_fixes_forward_gap_and_keeps_staff2_aligned(self) -> None:
+        xml = _wrap_score(
+            '<score-part id="P1"><part-name>Piano</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1">'
+            '<attributes><divisions>2</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            '<note><pitch><step>F</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">begin</beam></note>'
+            "<forward><duration>2</duration></forward>"
+            '<note><pitch><step>A</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">continue</beam></note>'
+            '<note><pitch><step>B</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">continue</beam></note>'
+            '<note><pitch><step>C</step><octave>6</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">continue</beam></note>'
+            '<note><pitch><step>D</step><octave>6</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">end</beam></note>'
+            "<backup><duration>7</duration></backup>"
+            '<note><rest/><duration>2</duration><voice>2</voice><type>quarter</type><staff>1</staff></note>'
+            '<note><pitch><step>G</step><octave>5</octave></pitch><duration>1</duration><voice>2</voice><type>eighth</type><staff>1</staff></note>'
+            '<note><pitch><step>F</step><octave>4</octave></pitch><duration>2</duration><voice>2</voice><type>quarter</type><staff>1</staff></note>'
+            '<note><chord/><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><voice>2</voice><type>quarter</type><staff>1</staff></note>'
+            '<note><pitch><step>F</step><octave>4</octave></pitch><duration>2</duration><voice>2</voice><type>quarter</type><staff>1</staff></note>'
+            "<backup><duration>7</duration></backup>"
+            '<note><pitch><step>C</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>'
+            '<note><rest/><duration>2</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>'
+            '<note><rest/><duration>2</duration><voice>5</voice><type>quarter</type><staff>2</staff></note>'
+            "</measure>"
+            "</part>",
+        )
+        sanitized = sanitize_musicxml(xml)
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(sanitized)
+            tf.flush()
+            score = load_musicxml(tf.name)
+        report = validate_score(score)
+        self.assertTrue(report.ok, f"Expected valid score, got {report.errors}")
+        self.assertEqual(len(score.parts[0].measures[0].events), 12)
+
+    def test_rebalance_same_staff_voices_skips_non_complementary(self) -> None:
+        xml = _wrap_score(
+            '<score-part id="P1"><part-name>Piano</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1">'
+            '<attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>'
+            + _note_xml("C", 5, 4, "half", "1", "1")
+            + "</measure>"
+            '<measure number="2">'
+            + _note_xml("C", 5, 2, "quarter", "1", "1")
+            + _note_xml("D", 5, 2, "quarter", "1", "1")
+            + _note_xml("E", 5, 1, "eighth", "1", "1")
+            + "<backup><duration>5</duration></backup>"
+            + _note_xml("G", 4, 2, "quarter", "2", "1")
+            + "</measure>"
+            '<measure number="3">'
+            + _note_xml("C", 5, 4, "half", "1", "1")
+            + "</measure>"
+            "</part>",
+        )
+        sanitized = sanitize_musicxml(xml)
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(sanitized)
+            tf.flush()
+            score = load_musicxml(tf.name)
+        report = validate_score(score)
+        self.assertFalse(report.ok)
+        self.assertEqual(len([e for e in report.errors if e.code == "BEAT_SUM"]), 2)
+
+    def test_clamp_secondary_voice_forward_overflow_trims_only_secondary_forward(self) -> None:
+        xml = _wrap_score(
+            '<score-part id="P1"><part-name>Piano</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1">'
+            '<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>'
+            + _note_xml("C", 5, 4, "whole", "1", "1")
+            + "<backup><duration>4</duration></backup>"
+            + "<forward><duration>2</duration></forward>"
+            + _note_xml("E", 4, 3, "half", "2", "1")
+            + "<backup><duration>5</duration></backup>"
+            + _note_xml("C", 3, 4, "whole", "5", "2")
+            + "<backup><duration>4</duration></backup>"
+            + "<forward><duration>5</duration></forward>"
+            + _note_xml("G", 3, 1, "quarter", "6", "2")
+            + "</measure>"
+            "</part>",
+        )
+        sanitized = sanitize_musicxml(xml)
+        with tempfile.NamedTemporaryFile("w", suffix=".musicxml", delete=True) as tf:
+            tf.write(sanitized)
+            tf.flush()
+            score = load_musicxml(tf.name)
+        report = validate_score(score)
+        self.assertTrue(report.ok, f"Expected valid score after forward clamp, got {report.errors}")
+
+    def test_repair_orphan_subbeam_note_fixes_unclosed_begin_and_ignores_hooks(self) -> None:
+        xml_bad = _wrap_score(
+            '<score-part id="P1"><part-name>Trumpet</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1">'
+            '<attributes><divisions>4</divisions><time><beats>3</beats><beat-type>8</beat-type></time></attributes>'
+            '<note><pitch><step>F</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">begin</beam></note>'
+            '<note><pitch><step>D</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type><staff>1</staff><beam number="1">continue</beam><beam number="2">begin</beam></note>'
+            '<note><pitch><step>E</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">end</beam></note>'
+            "</measure>"
+            "</part>",
+        )
+        repaired = ET.fromstring(sanitize_musicxml(xml_bad))
+        notes = repaired.findall(".//note")
+        self.assertEqual(notes[1].findtext("duration"), "2")
+        self.assertEqual(notes[1].findtext("type"), "eighth")
+        self.assertIsNone(notes[1].find("beam[@number='2']"))
+
+        xml_hook = _wrap_score(
+            '<score-part id="P1"><part-name>Trumpet</part-name></score-part>',
+            '<part id="P1">'
+            '<measure number="1">'
+            '<attributes><divisions>4</divisions><time><beats>3</beats><beat-type>8</beat-type></time></attributes>'
+            '<note><pitch><step>F</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">begin</beam></note>'
+            '<note><pitch><step>D</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type><staff>1</staff><beam number="1">continue</beam><beam number="2">backward hook</beam></note>'
+            '<note><pitch><step>E</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type><staff>1</staff><beam number="1">end</beam></note>'
+            "</measure>"
+            "</part>",
+        )
+        untouched = ET.fromstring(sanitize_musicxml(xml_hook))
+        self.assertEqual(untouched.findall(".//note")[1].findtext("duration"), "1")
+        self.assertIsNotNone(untouched.findall(".//note")[1].find("beam[@number='2']"))
+
+
 if __name__ == "__main__":
     unittest.main()

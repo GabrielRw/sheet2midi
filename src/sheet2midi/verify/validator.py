@@ -271,16 +271,27 @@ def validate_score(score: ScoreIR) -> ValidationReport:
             is_first = m_idx == 0
             is_last = m_idx == len(part.measures) - 1
             eff_expected_q = split_bar_expected.get(m_idx, expected_q)
+            primary_voice_by_staff: dict[int, str] = {}
+            for vs in voice_spans:
+                v_id, st_num = vs
+                sort_key = (0, int(v_id)) if v_id.isdigit() else (1, v_id)
+                cur_best = primary_voice_by_staff.get(st_num)
+                if cur_best is None:
+                    primary_voice_by_staff[st_num] = v_id
+                else:
+                    best_key = (0, int(cur_best)) if cur_best.isdigit() else (1, cur_best)
+                    if sort_key < best_key:
+                        primary_voice_by_staff[st_num] = v_id
             primary_ok_by_staff: dict[int, bool] = {}
             for vs, spans in voice_spans.items():
-                if vs[0] == "1":
+                if vs[0] == primary_voice_by_staff[vs[1]]:
                     primary_ok_by_staff[vs[1]] = _check_tolerance(max(end for _, end in spans), eff_expected_q)
             for vs, spans in voice_spans.items():
                 actual_q = max(end for _, end in spans)
                 sum_dur = sum((end - start for start, end in spans), Fraction(0))
                 if not _check_tolerance(actual_q, eff_expected_q):
-                    if vs[0] != "1" and actual_q < eff_expected_q and primary_ok_by_staff.get(vs[1], False):
-                        # Partial secondary or cue voice is allowed when voice 1 fills the bar
+                    if vs[0] != primary_voice_by_staff[vs[1]] and actual_q < eff_expected_q and primary_ok_by_staff.get(vs[1], False):
+                        # Partial secondary or cue voice is allowed when the staff primary voice fills the bar
                         continue
                     if is_first and (measure.implicit_pickup or actual_q < expected_q):
                         # Pickup measure allowed
