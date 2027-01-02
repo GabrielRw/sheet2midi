@@ -57,7 +57,7 @@ class TestOmrMetricsAndVoting(unittest.TestCase):
         self.assertEqual(exact["rhythm_f1"], 1.0)
         self.assertEqual(exact["beat_sum_valid_rate"], 1.0)
 
-        # Dropped accidental (F#4 -> F4) lowers Note F1, Pitch F1, and Accidental F1 while keeping Rhythm F1 at 1.0.
+        # Dropped accidental (F#4 to F4) lowers Note F1, Pitch F1, and Accidental F1 while keeping Rhythm F1 at 1.0.
         drop_acc = self._make_sample_score(pitch_b="F4", dur_b=Fraction(1))
         res_acc = evaluate_score_against_ground_truth(drop_acc, gt)
         self.assertEqual(res_acc["rhythm_f1"], 1.0)
@@ -65,7 +65,7 @@ class TestOmrMetricsAndVoting(unittest.TestCase):
         self.assertAlmostEqual(res_acc["pitch_f1"], round(2 / 3, 4), places=4)
         self.assertAlmostEqual(res_acc["note_f1"], round(2 / 3, 4), places=4)
 
-        # Duration shift (1q -> 3/2q) keeps Pitch F1 at 1.0 and Accidental F1 at 1.0 while lowering Note F1 and Rhythm F1.
+        # Duration shift (1q to 3/2q) keeps Pitch F1 at 1.0 and Accidental F1 at 1.0 while lowering Note F1 and Rhythm F1.
         dur_shift = self._make_sample_score(pitch_b="F#4", dur_b=Fraction(3, 2))
         res_dur = evaluate_score_against_ground_truth(dur_shift, gt)
         self.assertEqual(res_dur["pitch_f1"], 1.0)
