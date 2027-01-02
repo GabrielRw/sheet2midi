@@ -25,6 +25,7 @@ from ..schema import (
 )
 from .homr_instrumented import is_homr_python_available, run_homr_with_diagnostics
 from .musicxml import load_musicxml
+from .musicxml_sanitize import postprocess_homr_musicxml, stitch_musicxml_files
 from .pdf_render import render_pdf_pages
 from .smt_omr import SmtBackend
 
@@ -95,10 +96,8 @@ class HomrBackend(OMRBackend):
             if found is not None:
                 dest = out_dir / f"page-{idx:04d}_{img.stem}{found.suffix}"
                 if found.suffix.lower() in (".musicxml", ".xml"):
-                    from .homr_postprocess import restore_compound_duplets_xml
-
                     dest.write_text(
-                        restore_compound_duplets_xml(found.read_text(encoding="utf-8")),
+                        postprocess_homr_musicxml(found.read_text(encoding="utf-8")),
                         encoding="utf-8",
                     )
                 elif found.resolve() != dest.resolve():
@@ -236,48 +235,65 @@ def run_omr(
             progress_cb("recognizing", 1, len(images))
         xml_paths = [chosen.recognize(images, work / "xml")]
 
-    score = load_musicxml(xml_paths[0])
-    if len(xml_paths) > 1 and score.parts:
-        base_part = score.parts[0]
-        offset = max((m.number for m in base_part.measures), default=0)
-        for page_idx, xp in enumerate(xml_paths[1:], start=2):
-            page_score = load_musicxml(xp)
-            if not page_score.parts:
-                continue
-            p = page_score.parts[0]
-            id_map: dict[str, str] = {}
-            for m in p.measures:
-                m.number += offset
-                for ev in m.events:
-                    new_id = f"p{page_idx}_{ev.id}"
-                    id_map[ev.id] = new_id
-                    ev.id = new_id
-                base_part.measures.append(m)
-            for s in p.slurs:
-                s.start_event_id = id_map.get(s.start_event_id, s.start_event_id)
-                s.end_event_id = id_map.get(s.end_event_id, s.end_event_id)
-                base_part.slurs.append(s)
-            for d in p.dynamics:
-                d.measure += offset
-                base_part.dynamics.append(d)
-            for h in p.hairpins:
-                h.start_measure += offset
-                h.end_measure += offset
-                base_part.hairpins.append(h)
-            for ex in p.expressions:
-                ex.measure += offset
-                base_part.expressions.append(ex)
-            for tm in page_score.tempo_marks:
-                tm.measure += offset
-                score.tempo_marks.append(tm)
-            offset = max((m.number for m in base_part.measures), default=offset)
+    stitched_xml: Path | None = None
+    if len(xml_paths) > 1 and all(p.suffix.lower() in (".musicxml", ".xml") and p.exists() for p in xml_paths):
+        stitched_xml = stitch_musicxml_files(
+            xml_paths,
+            work / "xml" / f"{src.stem}_stitched.musicxml",
+            title=src.stem,
+        )
+        score = load_musicxml(stitched_xml)
+    else:
+        score = load_musicxml(xml_paths[0])
+        if len(xml_paths) > 1 and score.parts:
+            offset = max((m.number for p in score.parts for m in p.measures), default=0)
+            for page_idx, xp in enumerate(xml_paths[1:], start=2):
+                page_score = load_musicxml(xp)
+                if not page_score.parts:
+                    continue
+                for p_idx, p in enumerate(page_score.parts):
+                    if p_idx >= len(score.parts):
+                        break
+                    base_part = score.parts[p_idx]
+                    id_map: dict[str, str] = {}
+                    for m in p.measures:
+                        m.number += offset
+                        for ev in m.events:
+                            new_id = f"p{page_idx}_{ev.id}"
+                            id_map[ev.id] = new_id
+                            ev.id = new_id
+                        base_part.measures.append(m)
+                    for s in p.slurs:
+                        s.start_event_id = id_map.get(s.start_event_id, s.start_event_id)
+                        s.end_event_id = id_map.get(s.end_event_id, s.end_event_id)
+                        base_part.slurs.append(s)
+                    for d in p.dynamics:
+                        d.measure += offset
+                        base_part.dynamics.append(d)
+                    for h in p.hairpins:
+                        h.start_measure += offset
+                        h.end_measure += offset
+                        base_part.hairpins.append(h)
+                    for ex in p.expressions:
+                        ex.measure += offset
+                        base_part.expressions.append(ex)
+                for tm in page_score.tempo_marks:
+                    tm.measure += offset
+                    score.tempo_marks.append(tm)
+                offset = max((m.number for p in score.parts for m in p.measures), default=offset)
 
     score.source = {
         "format": "omr",
         "backend": chosen.name,
         "input": str(src),
-        "musicxml": str(xml_paths[0]) if len(xml_paths) == 1 else [str(x) for x in xml_paths],
+        "musicxml": (
+            str(stitched_xml)
+            if stitched_xml is not None
+            else (str(xml_paths[0]) if len(xml_paths) == 1 else [str(x) for x in xml_paths])
+        ),
     }
+    if stitched_xml is not None:
+        score.source["page_musicxml"] = [str(x) for x in xml_paths]
     if omr_conf is not None:
         score.source["omr_confidence"] = omr_conf
         score.source["omr_options"] = {
@@ -345,7 +361,7 @@ def apply_vision_patch(score: ScoreIR, patch: dict[str, Any]) -> ScoreIR:
             if "key_signature" in m_patch:
                 ks = m_patch["key_signature"]
                 measure.key_signature = KeySignature.from_dict(ks) if ks else None
-            for flag in ("repeat_start", "repeat_end", "implicit_pickup", "new_system"):
+            for flag in ("repeat_start", "repeat_end", "implicit_pickup", "new_system", "double_barline"):
                 if flag in m_patch:
                     setattr(measure, flag, bool(m_patch[flag]))
             if "repeat_times" in m_patch:

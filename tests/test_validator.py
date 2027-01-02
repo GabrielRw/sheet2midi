@@ -139,6 +139,98 @@ class TestValidator(unittest.TestCase):
         self.assertEqual(report.errors[0].location, "P1:m2")
         self.assertEqual(report.errors[0].code, "BEAT_SUM")
 
+    def test_mid_piece_complementary_split_measures_allowed_across_section_breaks(self) -> None:
+        # 2/4 score with m2 (1q, right double barline) + m3 (1q) = 2q,
+        # and 4/4 section with m5 (3q) + m6 (1q, new_system + restated 4/4) = 4q.
+        score = ScoreIR(
+            title="Split Bars",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Voice",
+                    instrument="general",
+                    measures=[
+                        Measure(
+                            number=1,
+                            time_signature=TimeSignature(2, 4),
+                            events=[NoteEvent("m1", "1", 1, Fraction(0), Fraction(2), [Pitch.from_name("C5")])],
+                        ),
+                        Measure(
+                            number=2,
+                            double_barline=True,
+                            events=[NoteEvent("m2", "1", 1, Fraction(0), Fraction(1), [Pitch.from_name("D5")])],
+                        ),
+                        Measure(
+                            number=3,
+                            events=[NoteEvent("m3", "1", 1, Fraction(0), Fraction(1), [Pitch.from_name("E5")])],
+                        ),
+                        Measure(
+                            number=4,
+                            time_signature=TimeSignature(4, 4),
+                            events=[NoteEvent("m4", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("F5")])],
+                        ),
+                        Measure(
+                            number=5,
+                            events=[NoteEvent("m5", "1", 1, Fraction(0), Fraction(3), [Pitch.from_name("G5")])],
+                        ),
+                        Measure(
+                            number=6,
+                            new_system=True,
+                            time_signature=TimeSignature(4, 4),
+                            events=[NoteEvent("m6", "1", 1, Fraction(0), Fraction(1), [Pitch.from_name("A5")])],
+                        ),
+                        Measure(
+                            number=7,
+                            events=[NoteEvent("m7", "1", 1, Fraction(0), Fraction(4), [Pitch.from_name("C5")])],
+                        ),
+                    ],
+                )
+            ],
+        )
+        report = validate_score(score)
+        self.assertTrue(report.ok, f"Unexpected errors: {report.errors}")
+
+    def test_split_measures_without_boundary_or_wrong_sum_still_fail(self) -> None:
+        # Two partial 1q measures in 2/4 with NO double barline / repeat / section break must fail.
+        score_no_boundary = ScoreIR(
+            title="No Boundary",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Voice",
+                    measures=[
+                        Measure(1, time_signature=TimeSignature(2, 4), events=[NoteEvent("a", "1", 1, Fraction(0), Fraction(2), [Pitch.from_name("C5")])]),
+                        Measure(2, events=[NoteEvent("b", "1", 1, Fraction(0), Fraction(1), [Pitch.from_name("D5")])]),
+                        Measure(3, events=[NoteEvent("c", "1", 1, Fraction(0), Fraction(1), [Pitch.from_name("E5")])]),
+                        Measure(4, events=[NoteEvent("d", "1", 1, Fraction(0), Fraction(2), [Pitch.from_name("F5")])]),
+                    ],
+                )
+            ],
+        )
+        rep1 = validate_score(score_no_boundary)
+        self.assertFalse(rep1.ok)
+        self.assertEqual(len([e for e in rep1.errors if e.code == "BEAT_SUM"]), 2)
+
+        # Partial measures across a double barline whose sum != 2/4 (1q + 1/2q = 3/2q) must fail.
+        score_bad_sum = ScoreIR(
+            title="Bad Split Sum",
+            parts=[
+                Part(
+                    id="P1",
+                    name="Voice",
+                    measures=[
+                        Measure(1, time_signature=TimeSignature(2, 4), events=[NoteEvent("a", "1", 1, Fraction(0), Fraction(2), [Pitch.from_name("C5")])]),
+                        Measure(2, double_barline=True, events=[NoteEvent("b", "1", 1, Fraction(0), Fraction(1), [Pitch.from_name("D5")])]),
+                        Measure(3, events=[NoteEvent("c", "1", 1, Fraction(0), Fraction(1, 2), [Pitch.from_name("E5")])]),
+                        Measure(4, events=[NoteEvent("d", "1", 1, Fraction(0), Fraction(2), [Pitch.from_name("F5")])]),
+                    ],
+                )
+            ],
+        )
+        rep2 = validate_score(score_bad_sum)
+        self.assertFalse(rep2.ok)
+        self.assertEqual(len([e for e in rep2.errors if e.code == "BEAT_SUM"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

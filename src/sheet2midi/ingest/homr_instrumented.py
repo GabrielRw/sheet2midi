@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from .musicxml_sanitize import postprocess_homr_musicxml
 from .pdf_render import preprocess_scan_image
 
 BARLINE_TOKENS = frozenset({
@@ -742,7 +743,12 @@ def run_homr_with_diagnostics(
                 ):
                     if cand.exists():
                         dest = out_dir / f"page-{idx:04d}_{img.stem}{cand.suffix}"
-                        if cand.resolve() != dest.resolve():
+                        if cand.suffix.lower() in (".musicxml", ".xml"):
+                            dest.write_text(
+                                postprocess_homr_musicxml(cand.read_text(encoding="utf-8")),
+                                encoding="utf-8",
+                            )
+                        elif cand.resolve() != dest.resolve():
                             shutil.copy2(cand, dest)
                         collected.append(dest)
                         break

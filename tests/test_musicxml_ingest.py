@@ -66,6 +66,44 @@ class TestMusicXMLIngest(unittest.TestCase):
             first_ev = reloaded.parts[0].measures[0].events[0]
             self.assertEqual(len(first_ev.pitches), 2)
 
+    def test_additive_beats_and_double_barline_parsing(self) -> None:
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<score-partwise version="4.0">'
+            '<part-list><score-part id="P1"><part-name>Trumpet</part-name></score-part></part-list>'
+            '<part id="P1">'
+            '<measure number="1">'
+            "<attributes><divisions>2</divisions>"
+            "<time><beats>3+2</beats><beat-type>8</beat-type></time>"
+            '<clef><sign>G</sign><line>2</line></clef></attributes>'
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>3</duration><voice>1</voice><type>quarter</type><dot /></note>"
+            "<note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>quarter</type></note>"
+            '<barline location="right"><bar-style>light-light</bar-style></barline>'
+            "</measure>"
+            '<measure number="2">'
+            "<attributes><time><beats>2+2+3</beats><beat-type>8</beat-type></time></attributes>"
+            "<note><pitch><step>E</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice><type>half</type></note>"
+            "<note><pitch><step>F</step><octave>5</octave></pitch><duration>3</duration><voice>1</voice><type>quarter</type><dot /></note>"
+            "</measure>"
+            "</part></score-partwise>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "additive.musicxml"
+            p.write_text(xml, encoding="utf-8")
+            score = load_musicxml(p)
+            m1, m2 = score.parts[0].measures
+            self.assertEqual((m1.time_signature.numerator, m1.time_signature.denominator), (5, 8))  # type: ignore[union-attr]
+            self.assertEqual((m2.time_signature.numerator, m2.time_signature.denominator), (7, 8))  # type: ignore[union-attr]
+            self.assertTrue(m1.double_barline)
+            self.assertFalse(m2.double_barline)
+            self.assertTrue(validate_score(score).ok)
+            # Round trip Measure.double_barline through dict serialization.
+            from sheet2midi.schema import ScoreIR
+
+            reloaded = ScoreIR.from_dict(score.to_dict())
+            self.assertTrue(reloaded.parts[0].measures[0].double_barline)
+            self.assertFalse(reloaded.parts[0].measures[1].double_barline)
+
     @unittest.skipUnless(REAL_CLARKE_MXL.exists(), "Real TrompetBox clarke-08.mxl not accessible")
     def test_real_audiveris_mxl(self) -> None:
         score = load_musicxml(REAL_CLARKE_MXL)

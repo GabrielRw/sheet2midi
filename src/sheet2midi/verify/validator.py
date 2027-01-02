@@ -103,6 +103,53 @@ def validate_score(score: ScoreIR) -> ValidationReport:
         seen_voltas: list[int] = []
         order_counter = 0
 
+        # Precompute mid piece complementary split measure pairs across double barlines, repeats,
+        # or new system time/key section breaks whose durations sum to the active bar length.
+        pre_expected_q: list[Fraction] = []
+        pre_max_span: list[Fraction | None] = []
+        scan_ts = TimeSignature(4, 4)
+        for m in part.measures:
+            if m.time_signature is not None:
+                scan_ts = m.time_signature
+            pre_expected_q.append(scan_ts.measure_quarters)
+            if m.events:
+                pre_max_span.append(max(ev.onset + ev.duration for ev in m.events))
+            else:
+                pre_max_span.append(None)
+
+        split_bar_expected: dict[int, Fraction] = {}
+        paired_split_indices: set[int] = set()
+        for idx_a in range(len(part.measures) - 1):
+            if idx_a in paired_split_indices:
+                continue
+            m_a = part.measures[idx_a]
+            m_b = part.measures[idx_a + 1]
+            has_section_boundary = (
+                m_a.double_barline
+                or m_a.repeat_end
+                or m_b.repeat_start
+                or (m_b.new_system and (m_b.time_signature is not None or m_b.key_signature is not None))
+            )
+            if not has_section_boundary:
+                continue
+            span_a = pre_max_span[idx_a]
+            span_b = pre_max_span[idx_a + 1]
+            exp_a = pre_expected_q[idx_a]
+            exp_b = pre_expected_q[idx_a + 1]
+            if span_a is None or span_b is None or exp_a != exp_b:
+                continue
+            if (
+                Fraction(0) < span_a < exp_a
+                and Fraction(0) < span_b < exp_a
+                and not _check_tolerance(span_a, exp_a)
+                and not _check_tolerance(span_b, exp_a)
+                and _check_tolerance(span_a + span_b, exp_a)
+            ):
+                split_bar_expected[idx_a] = span_a
+                split_bar_expected[idx_a + 1] = span_b
+                paired_split_indices.add(idx_a)
+                paired_split_indices.add(idx_a + 1)
+
         for m_idx, measure in enumerate(part.measures):
             loc_m = f"{part.id}:m{measure.number}"
             if measure.time_signature is not None:
@@ -223,15 +270,16 @@ def validate_score(score: ScoreIR) -> ValidationReport:
             # Check per (voice, staff) beat sum
             is_first = m_idx == 0
             is_last = m_idx == len(part.measures) - 1
+            eff_expected_q = split_bar_expected.get(m_idx, expected_q)
             primary_ok_by_staff: dict[int, bool] = {}
             for vs, spans in voice_spans.items():
                 if vs[0] == "1":
-                    primary_ok_by_staff[vs[1]] = _check_tolerance(max(end for _, end in spans), expected_q)
+                    primary_ok_by_staff[vs[1]] = _check_tolerance(max(end for _, end in spans), eff_expected_q)
             for vs, spans in voice_spans.items():
                 actual_q = max(end for _, end in spans)
                 sum_dur = sum((end - start for start, end in spans), Fraction(0))
-                if not _check_tolerance(actual_q, expected_q):
-                    if vs[0] != "1" and actual_q < expected_q and primary_ok_by_staff.get(vs[1], False):
+                if not _check_tolerance(actual_q, eff_expected_q):
+                    if vs[0] != "1" and actual_q < eff_expected_q and primary_ok_by_staff.get(vs[1], False):
                         # Partial secondary or cue voice is allowed when voice 1 fills the bar
                         continue
                     if is_first and (measure.implicit_pickup or actual_q < expected_q):
