@@ -1,0 +1,146 @@
+{
+  "experiment_id": "2027-01-02_segnet_2d_geometry_oracle",
+  "date": "2027-01-02",
+  "model_version": "sheet2midi-0.7.3-segnet-geometry-oracle",
+  "base_model": "homr-onnx-fp16w + SegNet 2D geometry oracle + beat_constrained Viterbi + sanitize_v4",
+  "dataset": "Real 19th century IMSLP scanned grand staff systems from zzsi/olimpic test split (15 score and full 100 distinct score suites) plus 5 live scanned vintage PDF and solo brass scores",
+  "splits": {
+    "imslp_15_score": {
+      "distinct_scores": 15,
+      "systems": 15,
+      "measures": 74
+    },
+    "imslp_100_score": {
+      "distinct_scores": 100,
+      "systems": 100,
+      "measures": 446
+    },
+    "live_5_score_regression": {
+      "scores": 5,
+      "pages": 11,
+      "measures": 444
+    }
+  },
+  "seed": 0,
+  "hyperparameters": {
+    "segnet_oracle": true,
+    "ledger_search_units": 7.5,
+    "max_pitch_prob": 0.95,
+    "min_step_delta": 1.25,
+    "max_step_delta": 4.0,
+    "partner_min_prob": 0.98,
+    "homr_beat_constrained": true,
+    "adaptive_slice": false
+  },
+  "metrics": {
+    "imslp_15_score": {
+      "before_mean_note_f1": 0.9753,
+      "after_mean_note_f1": 0.9781,
+      "before_mean_pitch_f1": 0.9929,
+      "after_mean_pitch_f1": 0.9957,
+      "before_mean_accidental_f1": 0.9801,
+      "after_mean_accidental_f1": 0.9914,
+      "before_mean_rhythm_f1": 0.9787,
+      "after_mean_rhythm_f1": 0.98,
+      "before_mean_pitch_sequence_similarity": 0.9847,
+      "after_mean_pitch_sequence_similarity": 0.9874,
+      "overall_beat_sum_valid_rate": 0.9865,
+      "before_perfect_note_f1_scores": 9,
+      "after_perfect_note_f1_scores": 11,
+      "before_perfect_pitch_f1_scores": 10,
+      "after_perfect_pitch_f1_scores": 12,
+      "total_edits": 4,
+      "false_positives_on_perfect_9": 0
+    },
+    "imslp_100_score": {
+      "before_mean_note_f1": 0.9271,
+      "after_mean_note_f1": 0.9278,
+      "before_mean_pitch_f1": 0.9762,
+      "after_mean_pitch_f1": 0.977,
+      "before_mean_accidental_f1": 0.9541,
+      "after_mean_accidental_f1": 0.9558,
+      "before_mean_rhythm_f1": 0.9453,
+      "after_mean_rhythm_f1": 0.9455,
+      "before_mean_pitch_bag_similarity": 0.9829,
+      "after_mean_pitch_bag_similarity": 0.9836,
+      "before_mean_pitch_sequence_similarity": 0.97,
+      "after_mean_pitch_sequence_similarity": 0.9708,
+      "overall_beat_sum_valid_rate": 0.9215,
+      "total_failed_measures": 35,
+      "total_beat_sum_errors": 55,
+      "before_perfect_note_f1_scores": 47,
+      "after_perfect_note_f1_scores": 50,
+      "before_perfect_pitch_f1_scores": 60,
+      "after_perfect_pitch_f1_scores": 63,
+      "before_note_f1_ge_0_98_scores": 60,
+      "after_note_f1_ge_0_98_scores": 61,
+      "total_edits": 6,
+      "diatonic_precision": 1.0,
+      "regressions": 0,
+      "false_positives_on_perfect_47": 0,
+      "touched_scores": [
+        {
+          "index": 4,
+          "score_id": "6686592",
+          "page_system": "p4-s1",
+          "note_f1_delta": "0.9024 to 0.9212 (+0.0188)",
+          "edits": [
+            "rescue_empty_pitch: _ to D5 (lift=#, exact GT D#5)",
+            "correct_deep_ledger_pitch: E1 to C1 (lift=#, exact GT C#1)"
+          ]
+        },
+        {
+          "index": 6,
+          "score_id": "6686980",
+          "page_system": "p3-s4",
+          "note_f1_delta": "0.9880 to 1.0000 (+0.0120)",
+          "edits": [
+            "correct_deep_ledger_pitch: A1 to F1 (lift=#, exact GT F#1)"
+          ]
+        },
+        {
+          "index": 7,
+          "score_id": "6687153",
+          "page_system": "p4-s1",
+          "note_f1_delta": "0.9892 to 1.0000 (+0.0108)",
+          "edits": [
+            "recover_clipped_octave: spliced B0 under B1 (exact GT B0)"
+          ]
+        },
+        {
+          "index": 24,
+          "score_id": "6378373",
+          "page_system": "p2-s4",
+          "note_f1_delta": "0.9667 to 1.0000 (+0.0333)",
+          "edits": [
+            "correct_deep_ledger_pitch: A1 to E1 (exact GT E1 on unseen score)"
+          ]
+        },
+        {
+          "index": 98,
+          "score_id": "6725890",
+          "page_system": "p1-s4",
+          "note_f1_delta": "0.9286 to 0.9286 (0.0000, exact diatonic hit G1 to E1)",
+          "edits": [
+            "correct_deep_ledger_pitch: G1 to E1 (exact GT letter E1; separate TrOMR sharp unchanged)"
+          ]
+        }
+      ]
+    },
+    "live_5_score_regression": {
+      "measures": 444,
+      "failed_measures": 12,
+      "valid_beat_sum_rate": 0.973,
+      "beat_sum_errors": 16,
+      "pitched_notes": 2094,
+      "segnet_edits": 2
+    }
+  },
+  "reproduction_command": ".venv/bin/python benchmarks/eval_imslp_real.py --parquet /tmp/imslp_omr_bench/olimpic_test.parquet --limit 100 --engines homr --out-dir /tmp/imslp_gt_bench_100_segnet",
+  "artifacts": [
+    "src/sheet2midi/ingest/segnet_geometry.py",
+    "src/sheet2midi/ingest/homr_instrumented.py",
+    "tests/test_segnet_geometry.py"
+  ],
+  "notes": "Zero LLM SegNet 2D notehead ink and ledger line geometry oracle integrated into homr_instrumented.py. Extracts connected components directly from raw SegNet predictions.notehead out to 7.5 true single staff units (avoiding homr grand staff average_unit_size inflation and 4 unit ledger clipping), applies affine page to canvas mapping, and executes three guarded passes: empty pitch note rescue, deep ledger pitch correction with chord partner vertical bias calibration and p1 < 0.95 gating, and clipped deep octave recovery plus unexplained X gap diagnostics. Achieves 6 of 6 (100 percent) diatonic precision and 0 of 100 regressions across the full 100 score IMSLP benchmark (0 of 47 false positives on previously perfect scores), lifting exact 1.0000 Strict Note F1 scores from 47 to 50 of 100 and 15 score Pitch F1 from 0.9929 to 0.9957 while maintaining exact parity on the live 5 score regression suite."
+}

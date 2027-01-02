@@ -21,6 +21,12 @@ from .pdf_render import (
     preprocess_scan_image,
     render_pdf_pages,
 )
+from .segnet_geometry import (
+    SegNetBlob,
+    apply_segnet_geometry_oracle,
+    extract_staff_notehead_blobs,
+    measure_blob_diatonic_step,
+)
 from .trompetbox import import_arban_dsl, import_charlier_js, import_clarke_json
 from .vision_mistral import (
     DEFAULT_MISTRAL_VISION_MODEL,
@@ -43,6 +49,10 @@ __all__ = [
     "preprocess_scan_image",
     "render_pdf_pages",
     "crop_system_strips",
+    "SegNetBlob",
+    "extract_staff_notehead_blobs",
+    "measure_blob_diatonic_step",
+    "apply_segnet_geometry_oracle",
     "OMRBackend",
     "HomrBackend",
     "AudiverisBackend",
