@@ -6,11 +6,12 @@ import contextlib
 import importlib.util
 import json
 import math
+import os
 import shutil
 from dataclasses import asdict, dataclass, field
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Union
 
 from .musicxml_sanitize import postprocess_homr_musicxml
 from .pdf_render import preprocess_scan_image
@@ -771,6 +772,59 @@ def is_homr_python_available() -> bool:
     return importlib.util.find_spec("homr") is not None
 
 
+def resolve_tromr_onnx_paths(tromr_dir: Union[Path, str]) -> dict[str, Path]:
+    """Resolve custom TrOMR ONNX encoder and decoder paths inside tromr_dir.
+
+    Supports both `encoder_tromr.onnx` + `decoder_tromr.onnx` and upstream
+    `encoder_pytorch_model_*.onnx` + `decoder_pytorch_model_*.onnx` naming,
+    plus optional `*_fp16.onnx` variants. Raises FileNotFoundError when missing.
+    """
+    root = Path(tromr_dir)
+    if not root.is_dir():
+        raise FileNotFoundError(f"Custom TrOMR checkpoint directory not found: {root}")
+
+    def _pick(exact_name: str, pattern: str, *, want_fp16: bool) -> Path | None:
+        exact = root / exact_name
+        if exact.is_file():
+            return exact
+        matches = sorted(
+            p
+            for p in root.glob(pattern)
+            if p.is_file() and (p.name.endswith("_fp16.onnx") == want_fp16)
+        )
+        return matches[0] if matches else None
+
+    enc_fp32 = _pick("encoder_tromr.onnx", "encoder_pytorch_model_*.onnx", want_fp16=False)
+    dec_fp32 = _pick("decoder_tromr.onnx", "decoder_pytorch_model_*.onnx", want_fp16=False)
+    enc_fp16 = _pick("encoder_tromr_fp16.onnx", "encoder_pytorch_model_*_fp16.onnx", want_fp16=True)
+    dec_fp16 = _pick("decoder_tromr_fp16.onnx", "decoder_pytorch_model_*_fp16.onnx", want_fp16=True)
+
+    has_fp32_pair = enc_fp32 is not None and dec_fp32 is not None
+    has_fp16_pair = enc_fp16 is not None and dec_fp16 is not None
+    if not (has_fp32_pair or has_fp16_pair):
+        missing: list[str] = []
+        if enc_fp32 is None and enc_fp16 is None:
+            missing.append("encoder_tromr.onnx (or encoder_pytorch_model_*.onnx)")
+        if dec_fp32 is None and dec_fp16 is None:
+            missing.append("decoder_tromr.onnx (or decoder_pytorch_model_*.onnx)")
+        if not missing:
+            missing.append("matching precision pair (both fp32 or both fp16)")
+        raise FileNotFoundError(
+            f"Incomplete TrOMR ONNX checkpoint in {root}: missing {', '.join(missing)}"
+        )
+
+    out: dict[str, Path] = {}
+    if enc_fp32 is not None:
+        out["encoder_path"] = enc_fp32
+    if dec_fp32 is not None:
+        out["decoder_path"] = dec_fp32
+    if enc_fp16 is not None:
+        out["encoder_path_fp16"] = enc_fp16
+    if dec_fp16 is not None:
+        out["decoder_path_fp16"] = dec_fp16
+    return out
+
+
 def compute_head_confidence(logits_1d: Any, inv_vocab: dict[int, str] | None = None) -> dict[str, Any]:
     """Compute top 1/top 2 probabilities, margins, and entropy from a 1D logit vector."""
     import numpy as np
@@ -1170,6 +1224,7 @@ def run_homr_with_diagnostics(
     preprocess: bool = False,
     beat_constrained: bool = True,
     segnet_oracle: bool = True,
+    tromr_dir: Union[str, Path, None] = None,
     max_slice_aspect: float = 6.8,
     min_slice_width: int = 1500,
     progress_cb: Callable[[str, int, int], None] | None = None,
@@ -1182,6 +1237,17 @@ def run_homr_with_diagnostics(
     from homr.music_xml_generator import XmlGeneratorArguments
     from homr.staff_dewarping import dewarp_staff_image
     from homr.transformer import decoder_inference as homr_di
+
+    raw_tromr = (
+        tromr_dir
+        if tromr_dir is not None
+        else ((os.environ.get("SHEET2MIDI_TROMR_DIR") or "").strip() or None)
+    )
+    resolved_tromr_dir: Path | None = None
+    custom_tromr_paths: dict[str, Path] | None = None
+    if raw_tromr is not None:
+        resolved_tromr_dir = Path(raw_tromr)
+        custom_tromr_paths = resolve_tromr_onnx_paths(resolved_tromr_dir)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir = out_dir / "_homr_work"
@@ -1209,6 +1275,27 @@ def run_homr_with_diagnostics(
     orig_prepare_staff_image = homr_sp.prepare_staff_image
     orig_detect_single_staffs = homr_main.detect_single_staffs
     orig_generate_xml = homr_main.generate_xml
+    orig_homr_config_cls = homr_main.Config
+    orig_tromr_inference = getattr(homr_spt, "inference", None)
+
+    def _apply_tromr_paths_to_config(cfg: Any) -> Any:
+        if custom_tromr_paths is not None and resolved_tromr_dir is not None:
+            cfg.filepaths.encoder_path = str(
+                custom_tromr_paths.get("encoder_path", resolved_tromr_dir / "encoder_tromr.onnx")
+            )
+            cfg.filepaths.decoder_path = str(
+                custom_tromr_paths.get("decoder_path", resolved_tromr_dir / "decoder_tromr.onnx")
+            )
+            cfg.filepaths.encoder_path_fp16 = str(
+                custom_tromr_paths.get("encoder_path_fp16", resolved_tromr_dir / "encoder_tromr_fp16.onnx")
+            )
+            cfg.filepaths.decoder_path_fp16 = str(
+                custom_tromr_paths.get("decoder_path_fp16", resolved_tromr_dir / "decoder_tromr_fp16.onnx")
+            )
+        return cfg
+
+    def custom_homr_config_factory(*args: Any, **kwargs: Any) -> Any:
+        return _apply_tromr_paths_to_config(orig_homr_config_cls(*args, **kwargs))
 
     def instrumented_detect_single_staffs(image_path: str, proc_config: Any) -> Any:
         nonlocal current_page_notehead_mask
@@ -1492,13 +1579,14 @@ def run_homr_with_diagnostics(
         homr_sp.prepare_staff_image = instrumented_prepare_staff_image
         homr_main.detect_single_staffs = instrumented_detect_single_staffs
         homr_main.generate_xml = instrumented_generate_xml
+        if custom_tromr_paths is not None:
+            homr_main.Config = custom_homr_config_factory
+            homr_spt.inference = None
         try:
-            import os
-
             from homr.segmentation.config import segnet_path_onnx, segnet_path_onnx_fp16
             from homr.transformer.configs import Config as HomrConfig
 
-            t_cfg = HomrConfig()
+            t_cfg = _apply_tromr_paths_to_config(HomrConfig())
             segnet_use_gpu = os.path.exists(segnet_path_onnx_fp16) and not os.path.exists(segnet_path_onnx)
             transformer_use_gpu = (
                 os.path.exists(t_cfg.filepaths.encoder_path_fp16)
@@ -1551,6 +1639,9 @@ def run_homr_with_diagnostics(
             homr_sp.prepare_staff_image = orig_prepare_staff_image
             homr_main.detect_single_staffs = orig_detect_single_staffs
             homr_main.generate_xml = orig_generate_xml
+            if custom_tromr_paths is not None:
+                homr_main.Config = orig_homr_config_cls
+                homr_spt.inference = orig_tromr_inference
 
     if not collected:
         raise RuntimeError(f"Instrumented homr completed without producing MusicXML in {out_dir}")
@@ -1581,6 +1672,7 @@ def run_homr_with_diagnostics(
         "preprocess": preprocess,
         "beat_constrained": beat_constrained,
         "segnet_oracle": segnet_oracle,
+        "tromr_dir": str(resolved_tromr_dir) if resolved_tromr_dir is not None else None,
     }
     conf_path = out_dir / "omr_confidence.json"
     conf_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
