@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from .musicxml_sanitize import postprocess_homr_musicxml
 from .pdf_render import preprocess_scan_image
+from .segnet_geometry import apply_segnet_geometry_oracle
 
 BARLINE_TOKENS = frozenset({
     "barline",
@@ -925,6 +926,7 @@ def run_homr_with_diagnostics(
     solo_mode: bool = False,
     preprocess: bool = False,
     beat_constrained: bool = True,
+    segnet_oracle: bool = True,
     max_slice_aspect: float = 6.8,
     min_slice_width: int = 1500,
     progress_cb: Callable[[str, int, int], None] | None = None,
@@ -947,6 +949,11 @@ def run_homr_with_diagnostics(
     all_staff_runs: list[tuple[int, list[SymbolConfidence]]] = []
     rhythm_candidates_by_sym_id: dict[int, list[tuple[str, float, float]]] = {}
     all_constrained_repairs: list[dict[str, Any]] = []
+    all_segnet_edits: list[dict[str, Any]] = []
+    all_segnet_gaps: list[dict[str, Any]] = []
+    current_page_notehead_mask: Any | None = None
+    last_prepared_transformed_staff: Any | None = None
+    last_prepared_region: Any | None = None
     page_inherited_times: list[tuple[str, str] | None] | None = None
     sliced_staves = 0
     total_staves = 0
@@ -955,7 +962,29 @@ def run_homr_with_diagnostics(
 
     orig_generate = homr_di.ScoreDecoder.generate
     orig_parse_staff_image = homr_sp.parse_staff_image
+    orig_prepare_staff_image = homr_sp.prepare_staff_image
+    orig_detect_single_staffs = homr_main.detect_single_staffs
     orig_generate_xml = homr_main.generate_xml
+
+    def instrumented_detect_single_staffs(image_path: str, proc_config: Any) -> Any:
+        nonlocal current_page_notehead_mask
+        single = orig_detect_single_staffs(image_path, proc_config)
+        preds = getattr(single, "predictions", None)
+        current_page_notehead_mask = getattr(preds, "notehead", None) if preds is not None else None
+        return single
+
+    def instrumented_prepare_staff_image(
+        debug: Any,
+        index: int,
+        staff: Any,
+        staff_image: Any,
+        regions: Any,
+    ) -> Any:
+        nonlocal last_prepared_transformed_staff, last_prepared_region
+        last_prepared_region = homr_sp._calculate_region(staff, regions)
+        prepared = orig_prepare_staff_image(debug, index, staff, staff_image, regions)
+        last_prepared_transformed_staff = prepared[1]
+        return prepared
 
     def instrumented_generate(self: Any, start_tokens: Any, nonote_tokens: Any, **kwargs: Any) -> list[Any]:
         from homr.transformer.vocabulary import EncodedSymbol
@@ -1082,7 +1111,7 @@ def run_homr_with_diagnostics(
         config: Any,
         page_to_input_image: Any = homr_sp.identity,
     ) -> list[Any]:
-        nonlocal last_decoder_confs, sliced_staves, total_staves, skipped_ossia
+        nonlocal last_decoder_confs, last_prepared_transformed_staff, last_prepared_region, sliced_staves, total_staves, skipped_ossia
         total_staves += 1
 
         staff_h = max(1.0, float(staff.max_y - staff.min_y))
@@ -1135,6 +1164,8 @@ def run_homr_with_diagnostics(
 
         # Standard single canvas path with full confidence capture
         last_decoder_confs = []
+        last_prepared_transformed_staff = None
+        last_prepared_region = None
         result = orig_parse_staff_image(debug, index, staff, image, regions, config, page_to_input_image)
         captured = list(last_decoder_confs)
         if len(captured) > len(result):
@@ -1147,6 +1178,25 @@ def run_homr_with_diagnostics(
                     aligned.append(conf)
                     cur = next(r_iter, None)
             captured = aligned
+        if (
+            segnet_oracle
+            and current_page_notehead_mask is not None
+            and last_prepared_transformed_staff is not None
+            and last_prepared_region is not None
+        ):
+            oracle_res = apply_segnet_geometry_oracle(
+                result,
+                captured,
+                staff,
+                last_prepared_transformed_staff,
+                current_page_notehead_mask,
+                last_prepared_region,
+                regions=regions,
+            )
+            for ed in oracle_res["edits"]:
+                all_segnet_edits.append({"staff_index": int(index), **ed})
+            for gap in oracle_res["unexplained_gap_blobs"]:
+                all_segnet_gaps.append({"staff_index": int(index), **gap})
         all_staff_runs.append((index, captured))
         return result
 
@@ -1173,6 +1223,8 @@ def run_homr_with_diagnostics(
     with contextlib.ExitStack():
         homr_di.ScoreDecoder.generate = instrumented_generate
         homr_sp.parse_staff_image = instrumented_parse_staff_image
+        homr_sp.prepare_staff_image = instrumented_prepare_staff_image
+        homr_main.detect_single_staffs = instrumented_detect_single_staffs
         homr_main.generate_xml = instrumented_generate_xml
         try:
             import os
@@ -1208,6 +1260,7 @@ def run_homr_with_diagnostics(
                     preprocess_scan_image(img, staged)
                 else:
                     shutil.copy2(img, staged)
+                current_page_notehead_mask = None
                 homr_main.process_image(str(staged), proc_cfg, xml_args)
                 for cand in (
                     staged.with_suffix(".musicxml"),
@@ -1229,6 +1282,8 @@ def run_homr_with_diagnostics(
         finally:
             homr_di.ScoreDecoder.generate = orig_generate
             homr_sp.parse_staff_image = orig_parse_staff_image
+            homr_sp.prepare_staff_image = orig_prepare_staff_image
+            homr_main.detect_single_staffs = orig_detect_single_staffs
             homr_main.generate_xml = orig_generate_xml
 
     if not collected:
@@ -1240,6 +1295,13 @@ def run_homr_with_diagnostics(
         "repair_count": len(all_constrained_repairs),
         "repairs": all_constrained_repairs,
     }
+    report["segnet_geometry"] = {
+        "enabled": segnet_oracle,
+        "edit_count": len(all_segnet_edits),
+        "gap_flag_count": len(all_segnet_gaps),
+        "edits": all_segnet_edits,
+        "unexplained_gap_blobs": all_segnet_gaps,
+    }
     report["diagnostics"] = {
         "total_staves": total_staves,
         "sliced_staves": sliced_staves,
@@ -1248,6 +1310,7 @@ def run_homr_with_diagnostics(
         "solo_mode": solo_mode,
         "preprocess": preprocess,
         "beat_constrained": beat_constrained,
+        "segnet_oracle": segnet_oracle,
     }
     conf_path = out_dir / "omr_confidence.json"
     conf_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
