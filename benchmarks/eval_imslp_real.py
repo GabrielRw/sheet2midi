@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark sheet2midi + homr Phase 1 on real scanned 19th century IMSLP systems (zzsi/olimpic)."""
+"""Benchmark homr, SMT, and homr + SMT voting on real scanned 19th century IMSLP systems (zzsi/olimpic)."""
 
 from __future__ import annotations
 
@@ -8,14 +8,16 @@ import json
 import sys
 import urllib.parse
 import urllib.request
-from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
 from sheet2midi.ingest.musicxml import load_musicxml
 from sheet2midi.ingest.omr import run_omr
-from sheet2midi.schema import ScoreIR
-from sheet2midi.verify.validator import validate_score
+from sheet2midi.ingest.smt_omr import SmtBackend
+from sheet2midi.verify.omr_metrics import (
+    evaluate_score_against_ground_truth,
+    merge_homr_with_smt_fallback,
+)
 
 HF_ROWS_URL = "https://datasets-server.huggingface.co/rows"
 DEFAULT_DATASET = "zzsi/olimpic"
@@ -37,7 +39,8 @@ def load_scanned_olimpic_from_parquet(
     parquet_path: Path,
     out_dir: Path,
     *,
-    limit: int = 3,
+    limit: int = 15,
+    distinct_scores: bool = True,
 ) -> list[dict[str, Any]]:
     """Read real IMSLP scanned systems and aligned MusicXML directly from a local OLiMPiC parquet."""
     import pyarrow.parquet as pq
@@ -56,7 +59,7 @@ def load_scanned_olimpic_from_parquet(
             continue
         score_id = str(row.get("score_id") or "")
         page_sys = str(row.get("page_system") or "")
-        uid = f"{score_id}:{page_sys}"
+        uid = score_id if distinct_scores else f"{score_id}:{page_sys}"
         if uid in seen_ids:
             continue
         img_obj = row.get("image")
@@ -91,7 +94,7 @@ def load_scanned_olimpic_from_parquet(
 def fetch_scanned_olimpic_samples(
     out_dir: Path,
     *,
-    limit: int = 3,
+    limit: int = 15,
     splits: tuple[str, ...] = ("test", "dev"),
     max_pages_per_split: int = 12,
     dataset: str = DEFAULT_DATASET,
@@ -126,15 +129,14 @@ def fetch_scanned_olimpic_samples(
                     continue
                 score_id = str(row.get("score_id") or "")
                 page_sys = str(row.get("page_system") or "")
-                uid = f"{score_id}:{page_sys}"
-                if uid in seen_ids:
+                if score_id in seen_ids:
                     continue
                 img_obj = row.get("image") or {}
                 img_url = img_obj.get("src") if isinstance(img_obj, dict) else None
                 xml_str = row.get("musicxml") or ""
                 if not img_url or not xml_str:
                     continue
-                seen_ids.add(uid)
+                seen_ids.add(score_id)
                 idx = len(samples) + 1
                 img_path = out_dir / f"sample_{idx:02d}_imslp.png"
                 gt_path = out_dir / f"sample_{idx:02d}_gt.musicxml"
@@ -158,134 +160,128 @@ def fetch_scanned_olimpic_samples(
     return samples
 
 
-def _extract_note_tuples(score: ScoreIR) -> list[tuple[int, float, float, int]]:
-    out: list[tuple[int, float, float, int]] = []
-    for part in score.parts:
-        for rel_idx, m in enumerate(part.measures):
-            for ev in m.events:
-                if ev.is_rest:
-                    continue
-                for p in ev.pitches:
-                    out.append((rel_idx, round(float(ev.onset), 3), round(float(ev.duration), 3), int(p.midi)))
-    out.sort()
-    return out
-
-
-def _extract_pitch_sequence(score: ScoreIR) -> list[int]:
-    return [t[3] for t in _extract_note_tuples(score)]
-
-
-def compare_pred_to_gt(pred: ScoreIR, gt: ScoreIR) -> dict[str, Any]:
-    gt_notes = _extract_note_tuples(gt)
-    pr_notes = _extract_note_tuples(pred)
-    tol = 1.0 / 32.0
-
-    matched = 0
-    used_gt: set[int] = set()
-    for pm, po, pd, pmid in pr_notes:
-        for gi, (gm, go, gd, gmid) in enumerate(gt_notes):
-            if gi in used_gt:
-                continue
-            if pm == gm and pmid == gmid and abs(po - go) <= tol and abs(pd - gd) <= tol:
-                used_gt.add(gi)
-                matched += 1
-                break
-
-    prec = matched / len(pr_notes) if pr_notes else 0.0
-    rec = matched / len(gt_notes) if gt_notes else 0.0
-    f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) else 0.0
-
-    # Also compute measure/pitch multiset match ignoring onset/duration drift
-    gt_pitch_bag = sorted(n[3] for n in gt_notes)
-    pr_pitch_bag = sorted(n[3] for n in pr_notes)
-    pitch_sim = SequenceMatcher(None, pr_pitch_bag, gt_pitch_bag).ratio()
-    seq_sim = SequenceMatcher(None, _extract_pitch_sequence(pred), _extract_pitch_sequence(gt)).ratio()
-
+def _aggregate_engine(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    n = len(rows)
+    if n == 0:
+        return {}
+    acc_vals = [r["accidental_f1"] for r in rows if r["accidental_f1"] is not None]
+    tot_m = sum(r["pred_measures"] for r in rows)
+    tot_fail = sum(r["failed_measures"] for r in rows)
     return {
-        "gt_notes": len(gt_notes),
-        "pred_notes": len(pr_notes),
-        "note_delta": len(pr_notes) - len(gt_notes),
-        "matched_strict": matched,
-        "note_precision": round(prec, 4),
-        "note_recall": round(rec, 4),
-        "note_f1": round(f1, 4),
-        "pitch_bag_similarity": round(pitch_sim, 4),
-        "pitch_sequence_similarity": round(seq_sim, 4),
+        "samples": n,
+        "mean_note_f1": round(sum(r["note_f1"] for r in rows) / n, 4),
+        "mean_pitch_f1": round(sum(r["pitch_f1"] for r in rows) / n, 4),
+        "mean_accidental_f1": round(sum(acc_vals) / len(acc_vals), 4) if acc_vals else None,
+        "mean_rhythm_f1": round(sum(r["rhythm_f1"] for r in rows) / n, 4),
+        "mean_pitch_bag_similarity": round(sum(r["pitch_bag_similarity"] for r in rows) / n, 4),
+        "mean_pitch_sequence_similarity": round(sum(r["pitch_sequence_similarity"] for r in rows) / n, 4),
+        "total_pred_measures": tot_m,
+        "total_failed_measures": tot_fail,
+        "overall_beat_sum_valid_rate": round((tot_m - tot_fail) / tot_m, 4) if tot_m > 0 else 0.0,
+        "total_beat_sum_errors": sum(r["beat_sum_errors"] for r in rows),
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Benchmark homr Phase 1 on real IMSLP scans from zzsi/olimpic.")
-    parser.add_argument("--out-dir", default="/tmp/imslp_omr_bench", help="Output directory for downloaded scans and report.")
-    parser.add_argument("--limit", type=int, default=3, help="Number of real scanned systems to evaluate (default 3).")
+    parser = argparse.ArgumentParser(description="Benchmark homr, SMT, and voting on real IMSLP ground truth scans.")
+    parser.add_argument("--out-dir", default="/tmp/imslp_gt_bench_15", help="Output directory for scans and report.")
+    parser.add_argument("--limit", type=int, default=15, help="Number of distinct scanned scores (default 15).")
     parser.add_argument("--dataset", default=DEFAULT_DATASET, help="Hugging Face dataset ID (default zzsi/olimpic).")
-    parser.add_argument("--parquet", default=None, help="Optional local OLiMPiC parquet path (avoids HF API rate limits).")
+    parser.add_argument("--parquet", default=None, help="Optional local OLiMPiC parquet path.")
+    parser.add_argument("--engines", default="all", choices=("homr", "smt", "ensemble", "all"), help="Engines to run.")
+    parser.add_argument("--smt-checkpoint", default="checkpoints/smt_vintage_v1", help="SMT checkpoint directory.")
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.parquet:
-        samples = load_scanned_olimpic_from_parquet(Path(args.parquet), out_dir, limit=args.limit)
+        samples = load_scanned_olimpic_from_parquet(Path(args.parquet), out_dir, limit=args.limit, distinct_scores=True)
     else:
         samples = fetch_scanned_olimpic_samples(out_dir, limit=args.limit, dataset=args.dataset)
     if not samples:
         print("Error: No scanned samples found.", file=sys.stderr)
         return 1
 
-    results: list[dict[str, Any]] = []
-    for sample in samples:
-        idx = sample["index"]
-        img_path: Path = sample["image_path"]
-        gt_path: Path = sample["gt_xml_path"]
-        work_dir = out_dir / f"work_{idx:02d}"
-        print(f"[{idx}/{len(samples)}] Evaluating score={sample['score_id']} sys={sample['page_system']} ({sample['split']})...")
+    run_homr = args.engines in ("homr", "ensemble", "all")
+    run_smt = args.engines in ("smt", "ensemble", "all")
+    run_ens = args.engines in ("ensemble", "all")
 
-        gt = load_musicxml(gt_path)
-        pred = run_omr(img_path, work_dir, backend="homr", confidence=True, adaptive_slice=False)
-        val = validate_score(pred)
-        cmp = compare_pred_to_gt(pred, gt)
+    gt_scores = [load_musicxml(s["gt_xml_path"]) for s in samples]
+    homr_scores: list[Any] = []
+    smt_scores: list[Any] = []
 
-        beat_errs = sum(1 for i in val.errors if i.code == "BEAT_SUM")
-        low_conf_warns = sum(1 for i in val.warnings if i.code == "OMR_LOW_CONFIDENCE")
-        entry = {
-            "index": idx,
-            "split": sample["split"],
-            "source": sample["source"],
-            "score_id": sample["score_id"],
-            "page_system": sample["page_system"],
-            "gt_measures": sum(len(p.measures) for p in gt.parts),
-            "pred_measures": sum(len(p.measures) for p in pred.parts),
-            "beat_sum_errors": beat_errs,
-            "omr_low_confidence_warnings": low_conf_warns,
-            "total_errors": len(val.errors),
-            "total_warnings": len(val.warnings),
-            **cmp,
-        }
-        results.append(entry)
-        print(
-            f"  notes={cmp['pred_notes']}/{cmp['gt_notes']} "
-            f"note_f1={cmp['note_f1']:.4f} "
-            f"pitch_bag_sim={cmp['pitch_bag_similarity']:.4f} "
-            f"beat_errs={beat_errs} low_conf={low_conf_warns}"
+    if run_homr:
+        for s in samples:
+            idx = s["index"]
+            print(f"[homr {idx}/{len(samples)}] score={s['score_id']} sys={s['page_system']}...", flush=True)
+            pred = run_omr(
+                s["image_path"],
+                out_dir / f"homr_{idx:02d}",
+                backend="homr",
+                confidence=True,
+                adaptive_slice=False,
+                beat_constrained=True,
+            )
+            homr_scores.append(pred)
+
+    if run_smt:
+        smt_backend = SmtBackend(checkpoint=Path(args.smt_checkpoint))
+        if not smt_backend.is_available():
+            print(f"Error: SMT backend unavailable at {args.smt_checkpoint}", file=sys.stderr)
+            return 1
+        print(f"[smt] Batch recognizing {len(samples)} pre cropped systems via {args.smt_checkpoint}...", flush=True)
+        smt_scores = smt_backend.recognize_batch_systems(
+            [s["image_path"] for s in samples],
+            out_dir / "smt_batch",
+            instrument="piano",
         )
 
-    n = len(results)
+    per_engine_rows: dict[str, list[dict[str, Any]]] = {}
+    graft_log: list[dict[str, Any]] = []
+
+    if run_homr:
+        per_engine_rows["homr"] = []
+    if run_smt:
+        per_engine_rows["smt"] = []
+    if run_ens:
+        per_engine_rows["ensemble"] = []
+
+    for i, s in enumerate(samples):
+        gt = gt_scores[i]
+        meta = {"index": s["index"], "score_id": s["score_id"], "page_system": s["page_system"]}
+        if run_homr:
+            m_h = evaluate_score_against_ground_truth(homr_scores[i], gt)
+            per_engine_rows["homr"].append({**meta, **m_h})
+        if run_smt:
+            m_s = evaluate_score_against_ground_truth(smt_scores[i], gt)
+            per_engine_rows["smt"].append({**meta, **m_s})
+        if run_ens:
+            merged, grafts = merge_homr_with_smt_fallback(homr_scores[i], smt_scores[i])
+            if grafts:
+                graft_log.append({**meta, "grafts": grafts})
+            m_e = evaluate_score_against_ground_truth(merged, gt)
+            per_engine_rows["ensemble"].append({**meta, "graft_count": len(grafts), **m_e})
+
     summary = {
         "dataset": args.dataset,
-        "samples_evaluated": n,
-        "mean_note_f1": round(sum(r["note_f1"] for r in results) / n, 4),
-        "mean_note_precision": round(sum(r["note_precision"] for r in results) / n, 4),
-        "mean_note_recall": round(sum(r["note_recall"] for r in results) / n, 4),
-        "mean_pitch_bag_similarity": round(sum(r["pitch_bag_similarity"] for r in results) / n, 4),
-        "mean_pitch_sequence_similarity": round(sum(r["pitch_sequence_similarity"] for r in results) / n, 4),
-        "total_beat_sum_errors": sum(r["beat_sum_errors"] for r in results),
-        "total_low_confidence_warnings": sum(r["omr_low_confidence_warnings"] for r in results),
-        "samples": results,
+        "samples_evaluated": len(samples),
+        "smt_checkpoint": args.smt_checkpoint if run_smt else None,
+        "aggregates": {k: _aggregate_engine(v) for k, v in per_engine_rows.items()},
+        "ensemble_graft_events": graft_log,
+        "per_sample": per_engine_rows,
     }
-    report_path = out_dir / "imslp_benchmark_report.json"
+    report_path = out_dir / "imslp_gt_benchmark_report.json"
     report_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print("\n=== AGGREGATE IMSLP REAL SCAN BENCHMARK ===")
-    print(json.dumps({k: v for k, v in summary.items() if k != "samples"}, indent=2))
+
+    print("\n=== AGGREGATE REAL IMSLP GROUND TRUTH BENCHMARK ===")
+    for eng, agg in summary["aggregates"].items():
+        print(
+            f"  {eng:10s} | NoteF1={agg['mean_note_f1']:.4f} | PitchF1={agg['mean_pitch_f1']:.4f} | "
+            f"AccF1={agg['mean_accidental_f1']} | RhyF1={agg['mean_rhythm_f1']:.4f} | "
+            f"BeatValid={agg['overall_beat_sum_valid_rate']*100:5.2f}% ({agg['total_beat_sum_errors']} errs, "
+            f"{agg['total_failed_measures']}/{agg['total_pred_measures']} fail)"
+        )
+    print(f"Ensemble graft events: {sum(len(g['grafts']) for g in graft_log)} across {len(graft_log)} systems")
     print(f"Saved report to {report_path}")
     return 0
 

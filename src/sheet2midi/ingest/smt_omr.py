@@ -25,8 +25,101 @@ DEFAULT_SMT_CHECKPOINT = (
 
 STEP_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 KERN_TOKEN_RE = re.compile(r"^([\[\(]*?)(\d*)(\.*)([A-Ga-gr]+)((?:##|--|#|-|n)*)(.*)$")
+KERN_SUBTOKEN_RE = re.compile(r"[\[\(]*\d+\.*[A-Ga-gr]+(?:##|--|#|-|n)*[^\s\d]*")
 KEY_SIG_RE = re.compile(r"^\*k\[([^\]]*)\]$")
 TIME_SIG_RE = re.compile(r"^\*M(\d+)/(\d+)$")
+
+
+def _split_ekern_cell_tokens(cell: str) -> list[str]:
+    """Split a Humdrum **ekern cell into individual note/rest subtokens (spaced or concatenated)."""
+    tokens: list[str] = []
+    for piece in cell.split():
+        piece = piece.strip()
+        if not piece or piece == ".":
+            continue
+        found = KERN_SUBTOKEN_RE.findall(piece)
+        if found:
+            tokens.extend(found)
+        else:
+            tokens.append(piece)
+    return tokens
+
+
+def _parse_single_kern_subtoken(piece: str, active_fifths: int) -> tuple[Fraction, list[Pitch], bool, bool] | None:
+    """Parse one **ekern note/rest token into (duration_q, pitches, tie_start, tie_stop)."""
+    if not piece or piece == "." or "q" in piece:
+        return None
+    m = KERN_TOKEN_RE.match(piece)
+    if not m:
+        return None
+    prefix, num_str, dots_str, letters, alter_str, suffix = m.groups()
+    if not num_str:
+        return None
+    dur = parse_kern_duration(num_str, dots_str)
+    combined_flags = prefix + suffix
+    tie_start = "[" in combined_flags or "_" in combined_flags
+    tie_stop = "]" in combined_flags or "_" in combined_flags
+    if "r" in letters.lower():
+        return dur, [], tie_start, tie_stop
+    try:
+        p = parse_kern_pitch(letters, alter_str)
+        p = _apply_key_default_alter(p, active_fifths, alter_str)
+        return dur, [p], tie_start, tie_stop
+    except ValueError:
+        return None
+
+
+def _ekern_cell_to_events(
+    cell: str,
+    *,
+    voice: str,
+    staff: int,
+    onset: Fraction,
+    active_fifths: int,
+    ev_counter_start: int,
+) -> tuple[list[NoteEvent], Fraction, int]:
+    """Convert one **ekern cell into NoteEvent(s) grouped by duration, returning onset advance."""
+    subtokens = _split_ekern_cell_tokens(cell)
+    if not subtokens:
+        return [], Fraction(0), ev_counter_start
+
+    by_dur: dict[Fraction, tuple[list[Pitch], bool, bool]] = {}
+    dur_order: list[Fraction] = []
+    for st in subtokens:
+        parsed = _parse_single_kern_subtoken(st, active_fifths)
+        if parsed is None:
+            continue
+        dur, pitches, ts, tp = parsed
+        if dur not in by_dur:
+            by_dur[dur] = ([], False, False)
+            dur_order.append(dur)
+        cur_p, cur_ts, cur_tp = by_dur[dur]
+        if pitches:
+            cur_p.extend(pitches)
+        by_dur[dur] = (cur_p, cur_ts or ts, cur_tp or tp)
+
+    if not dur_order:
+        return [], Fraction(0), ev_counter_start
+
+    events: list[NoteEvent] = []
+    ev_counter = ev_counter_start
+    for dur in dur_order:
+        pitches, ts, tp = by_dur[dur]
+        events.append(
+            NoteEvent(
+                id=f"smt_{ev_counter}",
+                voice=voice,
+                staff=staff,
+                onset=onset,
+                duration=dur,
+                pitches=pitches,
+                tie_start=ts,
+                tie_stop=tp,
+            )
+        )
+        ev_counter += 1
+    advance = min(dur_order)
+    return events, advance, ev_counter
 
 
 def parse_kern_pitch(pitch_str: str, alter_str: str = "") -> Pitch:
@@ -117,26 +210,50 @@ def ekern_to_score_ir(
     title: str = "SMT OMR",
     instrument: str = "trumpet_bb",
 ) -> ScoreIR:
-    """Convert sequential single staff **ekern_1.0 system outputs into a ScoreIR."""
+    """Convert sequential single staff or grand staff **ekern_1.0 system outputs into a ScoreIR."""
     measures: list[Measure] = []
     active_fifths = 0
     active_ts: TimeSignature | None = None
     measure_num = 1
     ev_counter = 1
+    saw_grand_staff = False
 
     for sys_idx, raw_sys in enumerate(system_texts):
         if not raw_sys or not raw_sys.strip():
             continue
 
+        lines = [ln for ln in raw_sys.replace("\r\n", "\n").splitlines() if ln.strip()]
+        if not lines:
+            continue
+
+        # Detect initial spine count from **ekern / **kern header line.
+        init_spines = 1
+        for ln in lines:
+            if ln.startswith("**"):
+                cols = [c.strip() for c in ln.split("\t") if c.strip()]
+                if len(cols) >= 2:
+                    init_spines = len(cols)
+                break
+
+        is_multi_spine = init_spines >= 2
+        if is_multi_spine:
+            saw_grand_staff = True
+            # Standard Humdrum grand staff order: col 0 = bass (staff 2, voice 5), col 1 = treble (staff 1, voice 1).
+            spine_meta: list[tuple[int, str]] = [(2, "5"), (1, "1")]
+            for extra in range(2, init_spines):
+                spine_meta.append((1, str(extra + 1)))
+        else:
+            spine_meta = [(1, "1")]
+
+        spine_onset: list[Fraction] = [Fraction(0) for _ in spine_meta]
         cur_events: list[NoteEvent] = []
-        cur_onset = Fraction(0)
         pending_ts: TimeSignature | None = None
         pending_ks: KeySignature | None = None
         is_sys_first_measure = sys_idx > 0
         saw_barline_after_content = False
 
-        def flush_measure() -> None:
-            nonlocal cur_events, cur_onset, pending_ts, pending_ks, measure_num, is_sys_first_measure
+        def flush_measure(active_spines: list[tuple[int, str]]) -> None:
+            nonlocal cur_events, spine_onset, pending_ts, pending_ks, measure_num, is_sys_first_measure
             if not cur_events:
                 return
             m = Measure(
@@ -149,93 +266,128 @@ def ekern_to_score_ir(
             measures.append(m)
             measure_num += 1
             cur_events = []
-            cur_onset = Fraction(0)
+            spine_onset = [Fraction(0) for _ in active_spines]
             pending_ts = None
             pending_ks = None
             is_sys_first_measure = False
 
-        for raw_line in raw_sys.replace("\r\n", "\n").splitlines():
-            tok_line = raw_line.split("\t")[0].strip()
-            if not tok_line or tok_line.startswith(("!", "**", "*-")):
+        for raw_line in lines:
+            cols = [c.strip() for c in raw_line.split("\t")]
+            if not cols or all(not c for c in cols):
                 continue
-            if tok_line.startswith("*"):
-                km = KEY_SIG_RE.match(tok_line)
-                if km:
-                    fifths = parse_kern_key_fifths(km.group(1))
-                    active_fifths = fifths
-                    pending_ks = KeySignature(fifths=fifths)
-                    continue
-                tm = TIME_SIG_RE.match(tok_line)
-                if tm:
-                    ts = TimeSignature(int(tm.group(1)), int(tm.group(2)))
-                    if active_ts is None or (ts.numerator, ts.denominator) != (active_ts.numerator, active_ts.denominator):
-                        pending_ts = ts
-                        active_ts = ts
-                    continue
+            first = cols[0]
+            if first.startswith(("!", "**", "*-")):
                 continue
-            if tok_line.startswith("="):
+
+            if all(c.startswith("*") or not c for c in cols):
+                # Handle spine split (*^) and merge (*v) manipulators plus key/time/clef directives.
+                if is_multi_spine and any(c in ("*^", "*v") for c in cols):
+                    new_meta: list[tuple[int, str]] = []
+                    new_onsets: list[Fraction] = []
+                    c_idx = 0
+                    while c_idx < len(cols):
+                        tok = cols[c_idx]
+                        base_m = spine_meta[c_idx] if c_idx < len(spine_meta) else (1, "1")
+                        base_o = spine_onset[c_idx] if c_idx < len(spine_onset) else Fraction(0)
+                        if tok == "*^":
+                            staff_n, primary_v = base_m
+                            sec_v = "6" if staff_n == 2 else "2"
+                            new_meta.append((staff_n, primary_v))
+                            new_meta.append((staff_n, sec_v))
+                            new_onsets.append(base_o)
+                            new_onsets.append(base_o)
+                            c_idx += 1
+                        elif tok == "*v":
+                            group_o = [base_o]
+                            group_m = [base_m]
+                            j = c_idx + 1
+                            while j < len(cols) and cols[j] == "*v":
+                                if j < len(spine_onset):
+                                    group_o.append(spine_onset[j])
+                                if j < len(spine_meta):
+                                    group_m.append(spine_meta[j])
+                                j += 1
+                            # Pick lowest numeric voice ID on the staff (primary voice).
+                            chosen_m = min(group_m, key=lambda pair: (pair[0], int(pair[1]) if pair[1].isdigit() else 99))
+                            new_meta.append(chosen_m)
+                            new_onsets.append(max(group_o))
+                            c_idx = j
+                        else:
+                            new_meta.append(base_m)
+                            new_onsets.append(base_o)
+                            c_idx += 1
+                    spine_meta = new_meta
+                    spine_onset = new_onsets
+                    continue
+
+                # Check key and time signatures across any spine.
+                for tok in cols:
+                    km = KEY_SIG_RE.match(tok)
+                    if km:
+                        fifths = parse_kern_key_fifths(km.group(1))
+                        active_fifths = fifths
+                        pending_ks = KeySignature(fifths=fifths)
+                        break
+                for tok in cols:
+                    tm = TIME_SIG_RE.match(tok)
+                    if tm:
+                        ts = TimeSignature(int(tm.group(1)), int(tm.group(2)))
+                        if active_ts is None or (ts.numerator, ts.denominator) != (active_ts.numerator, active_ts.denominator):
+                            pending_ts = ts
+                            active_ts = ts
+                        break
+                continue
+
+            if first.startswith("="):
                 if cur_events:
-                    flush_measure()
+                    flush_measure(spine_meta)
                     saw_barline_after_content = True
+                else:
+                    spine_onset = [Fraction(0) for _ in spine_meta]
                 continue
 
-            # Data token(s) on this line (single voice; space separated if multiple)
-            for piece in tok_line.split():
-                piece = piece.strip()
-                if not piece or piece == ".":
+            # Data row: parse each active spine column.
+            n_cols = min(len(cols), len(spine_meta)) if is_multi_spine else 1
+            for s_idx in range(n_cols):
+                cell = cols[s_idx]
+                if not cell or cell == ".":
                     continue
-                # Skip grace notes marked with 'q' (do not consume metrical beats)
-                if "q" in piece:
-                    continue
-                m = KERN_TOKEN_RE.match(piece)
-                if not m:
-                    continue
-                prefix, num_str, dots_str, letters, alter_str, suffix = m.groups()
-                if not num_str:
-                    continue
-                # Handle measure rest encoded as e.g. 1r / 2r / 4r
-                dur = parse_kern_duration(num_str, dots_str)
-                combined_flags = prefix + suffix
-                tie_start = "[" in combined_flags or "_" in combined_flags
-                tie_stop = "]" in combined_flags or "_" in combined_flags
-
-                if "r" in letters.lower():
-                    pitches: list[Pitch] = []
-                else:
-                    try:
-                        p = parse_kern_pitch(letters, alter_str)
-                        p = _apply_key_default_alter(p, active_fifths, alter_str)
-                        pitches = [p]
-                    except ValueError:
-                        continue
-
-                ev = NoteEvent(
-                    id=f"smt_{ev_counter}",
-                    voice="1",
-                    staff=1,
-                    onset=cur_onset,
-                    duration=dur,
-                    pitches=pitches,
-                    tie_start=tie_start,
-                    tie_stop=tie_stop,
+                staff_n, voice_id = spine_meta[s_idx]
+                cell_events, advance, ev_counter = _ekern_cell_to_events(
+                    cell,
+                    voice=voice_id,
+                    staff=staff_n,
+                    onset=spine_onset[s_idx],
+                    active_fifths=active_fifths,
+                    ev_counter_start=ev_counter,
                 )
-                ev_counter += 1
-                cur_events.append(ev)
-                cur_onset += dur
-                saw_barline_after_content = False
+                if cell_events:
+                    cur_events.extend(cell_events)
+                    spine_onset[s_idx] += advance
+                    saw_barline_after_content = False
 
         if cur_events and not saw_barline_after_content:
-            flush_measure()
+            flush_measure(spine_meta)
         elif cur_events:
-            flush_measure()
+            flush_measure(spine_meta)
 
-    part = Part(
-        id="P1",
-        name="Bb Trumpet",
-        instrument=instrument,
-        transpose_semitones=-2 if instrument in ("trumpet_bb", "cornet_bb") else 0,
-        measures=measures,
-    )
+    if saw_grand_staff:
+        part = Part(
+            id="P1",
+            name="Piano",
+            instrument="piano",
+            transpose_semitones=0,
+            staves=2,
+            measures=measures,
+        )
+    else:
+        part = Part(
+            id="P1",
+            name="Bb Trumpet",
+            instrument=instrument,
+            transpose_semitones=-2 if instrument in ("trumpet_bb", "cornet_bb") else 0,
+            measures=measures,
+        )
     return ScoreIR(title=title, parts=[part])
 
 
@@ -408,6 +560,68 @@ class SmtBackend:
             return "mps"
         return "cpu"
 
+    def recognize_batch_systems(
+        self,
+        system_image_paths: list[Path],
+        out_dir: Path,
+        *,
+        instrument: str = "piano",
+        progress_cb: Callable[[str, int, int], None] | None = None,
+    ) -> list[ScoreIR]:
+        """Load the SMT checkpoint once and recognize a batch of pre cropped system images."""
+        import torch
+        from PIL import Image
+
+        from ._smt_arch import SMTModelForCausalLM
+
+        if not self.is_available():
+            raise RuntimeError(
+                f"SMT backend is not available. Ensure torch, transformers, and {self.checkpoint / 'model.safetensors'} exist."
+            )
+        out_dir.mkdir(parents=True, exist_ok=True)
+        device_name = self._select_device()
+        device = torch.device(device_name)
+
+        model = SMTModelForCausalLM.from_pretrained(str(self.checkpoint)).to(device).eval()
+        max_h = int(model.config.maxh)
+        max_w = int(model.config.maxw)
+        first_key = next(iter(model.i2w.keys()))
+        convert_to_str = isinstance(first_key, str)
+
+        scores: list[ScoreIR] = []
+        total = len(system_image_paths)
+        for idx, img_path in enumerate(system_image_paths, start=1):
+            if progress_cb is not None:
+                progress_cb("recognizing", idx, total)
+            pil_img = Image.open(img_path).convert("L")
+            x = _pil_to_smt_tensor(pil_img, max_h, max_w).to(device)
+            try:
+                with torch.no_grad():
+                    pred_tokens, _ = model.predict(x, convert_to_str=convert_to_str)
+            except RuntimeError:
+                if device_name != "cpu":
+                    device_name = "cpu"
+                    device = torch.device("cpu")
+                    model = model.to(device)
+                    with torch.no_grad():
+                        pred_tokens, _ = model.predict(x.to(device), convert_to_str=convert_to_str)
+                else:
+                    raise
+            clean_toks = [t for t in pred_tokens if t not in ("<bos>", "<eos>", "<pad>", "")]
+            text = "".join(clean_toks).replace("<b>", "\n").replace("<s>", " ").replace("<t>", "\t")
+            score = ekern_to_score_ir([text], title=img_path.stem, instrument=instrument)
+            score.source = {
+                "format": "omr",
+                "backend": "smt",
+                "cropper": "precropped",
+                "checkpoint": str(self.checkpoint),
+                "device": device_name,
+                "system_count": 1,
+                "ekern": text,
+            }
+            scores.append(score)
+        return scores
+
     def recognize_to_score(
         self,
         image_paths: list[Path],
@@ -415,6 +629,7 @@ class SmtBackend:
         *,
         title: str = "SMT OMR",
         instrument: str = "trumpet_bb",
+        precropped: bool = False,
         progress_cb: Callable[[str, int, int], None] | None = None,
     ) -> ScoreIR:
         import torch
@@ -442,27 +657,29 @@ class SmtBackend:
         system_records: list[dict[str, Any]] = []
 
         total_pages = len(image_paths)
-        cropper_used = "projection"
+        cropper_used = "precropped" if precropped else "projection"
         for page_idx, img_path in enumerate(image_paths, start=1):
             if progress_cb is not None:
                 progress_cb("recognizing", page_idx, total_pages)
-            page_strip_dir = strips_dir / f"p{page_idx:03d}"
-            strips: list[Path] = []
-            try:
-                from .homr_instrumented import is_homr_python_available
-
-                if is_homr_python_available():
-                    strips = crop_staff_strips_segnet(img_path, page_strip_dir)
-                    if strips:
-                        cropper_used = "segnet"
-            except Exception:
-                strips = []
-            if not strips:
-                raw_strips = crop_system_strips(img_path, page_strip_dir)
-                strips = filter_musical_staff_strips(raw_strips)
-            if not strips:
-                # If caller already passed a cropped single staff image, use it directly
+            if precropped:
                 strips = [img_path]
+            else:
+                page_strip_dir = strips_dir / f"p{page_idx:03d}"
+                strips = []
+                try:
+                    from .homr_instrumented import is_homr_python_available
+
+                    if is_homr_python_available():
+                        strips = crop_staff_strips_segnet(img_path, page_strip_dir)
+                        if strips:
+                            cropper_used = "segnet"
+                except Exception:
+                    strips = []
+                if not strips:
+                    raw_strips = crop_system_strips(img_path, page_strip_dir)
+                    strips = filter_musical_staff_strips(raw_strips)
+                if not strips:
+                    strips = [img_path]
 
             for s_idx, sp in enumerate(strips, start=1):
                 pil_img = Image.open(sp).convert("L")

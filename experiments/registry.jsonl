@@ -4,3 +4,4 @@
 {"experiment_id": "2027-01-02_omr_sanitization_vs_sheet_music_thing", "date": "2027-01-02", "model_version": "sheet2midi-0.7.1-homr-sanitize-v2", "seed": 0, "manifest": "experiments/2027-01-02_omr_sanitization_vs_sheet_music_thing.json"}
 {"experiment_id": "2027-01-02_stage1_voice_rebalance_and_tuplets", "date": "2027-01-02", "model_version": "sheet2midi-0.7.1-stage1-sanitize-v3", "seed": 0, "manifest": "experiments/2027-01-02_stage1_voice_rebalance_and_tuplets.json"}
 {"experiment_id": "2027-01-02_beat_constrained_logit_decoding", "date": "2027-01-02", "model_version": "sheet2midi-0.7.1-stage1-viterbi-v1", "seed": 0, "manifest": "experiments/2027-01-02_beat_constrained_logit_decoding.json"}
+{"experiment_id": "2027-01-02_imslp_gt_pitch_f1_and_smt_voting", "date": "2027-01-02", "model_version": "sheet2midi-0.7.2-gt-bench-and-smt-voting", "seed": 0, "manifest": "experiments/2027-01-02_imslp_gt_pitch_f1_and_smt_voting.json"}
