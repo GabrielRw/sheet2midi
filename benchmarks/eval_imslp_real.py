@@ -189,6 +189,7 @@ def main() -> int:
     parser.add_argument("--dataset", default=DEFAULT_DATASET, help="Hugging Face dataset ID (default zzsi/olimpic).")
     parser.add_argument("--parquet", default=None, help="Optional local OLiMPiC parquet path.")
     parser.add_argument("--engines", default="all", choices=("homr", "smt", "ensemble", "all"), help="Engines to run.")
+    parser.add_argument("--tromr-dir", default=None, help="Optional custom TrOMR ONNX checkpoint directory.")
     parser.add_argument("--smt-checkpoint", default="checkpoints/smt_vintage_v1", help="SMT checkpoint directory.")
     args = parser.parse_args()
 
@@ -221,6 +222,7 @@ def main() -> int:
                 confidence=True,
                 adaptive_slice=False,
                 beat_constrained=True,
+                tromr_dir=args.tromr_dir,
             )
             homr_scores.append(pred)
 
@@ -265,6 +267,7 @@ def main() -> int:
     summary = {
         "dataset": args.dataset,
         "samples_evaluated": len(samples),
+        "tromr_dir": args.tromr_dir if run_homr else None,
         "smt_checkpoint": args.smt_checkpoint if run_smt else None,
         "aggregates": {k: _aggregate_engine(v) for k, v in per_engine_rows.items()},
         "ensemble_graft_events": graft_log,

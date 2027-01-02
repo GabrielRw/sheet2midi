@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -165,6 +166,7 @@ def run_omr(
     solo_mode: bool = False,
     preprocess: bool = False,
     beat_constrained: bool | None = None,
+    tromr_dir: Union[str, Path, None] = None,
     smt_checkpoint: Union[str, Path, None] = None,
     max_pages: int | None = None,
     progress_cb: Callable[[str, int, int], None] | None = None,
@@ -215,9 +217,10 @@ def run_omr(
             raise RuntimeError(f"Requested OMR backend {backend!r} is not installed.")
 
     omr_conf: dict[str, Any] | None = None
+    has_custom_tromr = tromr_dir is not None or bool((os.environ.get("SHEET2MIDI_TROMR_DIR") or "").strip())
     use_instrumented = (
         chosen.name == "homr"
-        and (confidence or adaptive_slice or solo_mode or preprocess or beat_constrained is True)
+        and (confidence or adaptive_slice or solo_mode or preprocess or beat_constrained is True or has_custom_tromr)
         and is_homr_python_available()
     )
     if use_instrumented:
@@ -228,6 +231,7 @@ def run_omr(
             solo_mode=solo_mode,
             preprocess=preprocess,
             beat_constrained=(beat_constrained is not False),
+            tromr_dir=tromr_dir,
             progress_cb=progress_cb,
         )
     elif isinstance(chosen, HomrBackend):

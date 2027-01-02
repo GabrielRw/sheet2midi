@@ -1,5 +1,6 @@
 """Ingesters for MusicXML, TrompetBox catalogs, PDF rendering, and OMR."""
 
+from .homr_instrumented import infer_canonical_opening_time_for_staff, resolve_tromr_onnx_paths
 from .musicxml import load_musicxml
 from .musicxml_sanitize import (
     postprocess_homr_musicxml,
@@ -38,6 +39,8 @@ from .vision_mistral import (
 
 __all__ = [
     "load_musicxml",
+    "resolve_tromr_onnx_paths",
+    "infer_canonical_opening_time_for_staff",
     "sanitize_musicxml",
     "postprocess_homr_musicxml",
     "stitch_musicxml_strings",
