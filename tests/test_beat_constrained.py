@@ -9,8 +9,6 @@ import unittest
 from fractions import Fraction
 from xml.etree import ElementTree as ET
 
-import numpy as np
-
 from sheet2midi.ingest.homr_instrumented import (
     _rhythm_token_duration_whole,
     apply_beat_constrained_decoding_to_parts,
@@ -21,6 +19,7 @@ from sheet2midi.ingest.musicxml import load_musicxml
 from sheet2midi.verify.validator import validate_score
 
 _HAS_HOMR = importlib.util.find_spec("homr") is not None
+_HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 
 
 class TestBeatConstrainedLogitDecoding(unittest.TestCase):
@@ -49,7 +48,10 @@ class TestBeatConstrainedLogitDecoding(unittest.TestCase):
                 checked += 1
         self.assertGreater(checked, 40)
 
+    @unittest.skipUnless(_HAS_NUMPY, "numpy not installed")
     def test_extract_topk_head_candidates(self) -> None:
+        import numpy as np
+
         inv = {0: "note_4", 1: "note_4.", 2: "note_8", 3: "note_16", 4: "note_2"}
         logits = np.array([2.0, 1.8, 0.2, -5.0, -6.0], dtype=np.float64)
         cands = extract_topk_head_candidates(logits, inv, top_k=4, min_prob=0.05)
