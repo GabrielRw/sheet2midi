@@ -2,10 +2,104 @@
 
 from __future__ import annotations
 
+import math
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any, Union
+
+_PDFIUM_LOCK = threading.Lock()
+DEFAULT_TARGET_WIDTH_PX = 3000
+DEFAULT_MAX_EDGE_PX = 6000
+DEFAULT_MAX_MEGAPIXELS = 36.0
+
+
+def compute_safe_render_dpi(
+    width_pt: float,
+    height_pt: float,
+    *,
+    dpi: int = 300,
+    target_width: int | None = None,
+    max_edge_px: int = DEFAULT_MAX_EDGE_PX,
+    max_megapixels: float = DEFAULT_MAX_MEGAPIXELS,
+    min_dpi: int = 72,
+    max_dpi: int = 600,
+) -> float:
+    """Compute a pixel bomb safe rendering DPI, optionally targeting a normalized page width."""
+    w_pt = max(1.0, float(width_pt))
+    h_pt = max(1.0, float(height_pt))
+
+    if target_width is not None and target_width > 0:
+        desired = (float(target_width) * 72.0) / w_pt
+        desired = max(float(min_dpi), min(float(max_dpi), desired))
+    else:
+        desired = max(1.0, float(dpi))
+
+    w_px = (w_pt * desired) / 72.0
+    h_px = (h_pt * desired) / 72.0
+
+    if max_edge_px > 0 and max(w_px, h_px) > float(max_edge_px):
+        desired *= float(max_edge_px) / max(w_px, h_px)
+        w_px = (w_pt * desired) / 72.0
+        h_px = (h_pt * desired) / 72.0
+
+    max_pixels = float(max_megapixels) * 1_000_000.0
+    if max_megapixels > 0 and (w_px * h_px) > max_pixels:
+        desired *= math.sqrt(max_pixels / (w_px * h_px))
+
+    return max(1.0, round(desired, 4))
+
+
+def _try_smooth_single_scan_image(page: Any, target_w: int, target_h: int) -> Any | None:
+    """Extract and smoothly resample a single full page embedded scan image if upright and axis aligned."""
+    try:
+        import pypdfium2.raw as pdfium_c  # type: ignore
+        from PIL import Image  # type: ignore
+    except ImportError:
+        return None
+
+    try:
+        if int(page.get_rotation()) != 0:
+            return None
+        objs = list(page.get_objects(max_depth=1))
+    except Exception:
+        return None
+
+    if len(objs) != 1:
+        return None
+    obj = objs[0]
+    if getattr(obj, "type", None) != getattr(pdfium_c, "FPDF_PAGEOBJ_IMAGE", 3):
+        return None
+
+    try:
+        mat = obj.get_matrix()
+        if not (mat.a > 0 and abs(mat.b) < 1e-6 and abs(mat.c) < 1e-6 and mat.d > 0):
+            return None
+        page_w, page_h = page.get_size()
+        left, bottom, right, top = obj.get_bounds()
+        obj_area = max(0.0, (right - left) * (top - bottom))
+        page_area = max(1.0, float(page_w) * float(page_h))
+        if (obj_area / page_area) < 0.85:
+            return None
+        bmp = obj.get_bitmap(render=False)
+        try:
+            pil_img = bmp.to_pil().copy()
+        finally:
+            if hasattr(bmp, "warn_on_close"):
+                bmp.warn_on_close = False
+            if hasattr(bmp, "close"):
+                bmp.close()
+        if pil_img.width < 16 or pil_img.height < 16:
+            return None
+        resampling = (
+            Image.Resampling.LANCZOS
+            if (target_w < pil_img.width or target_h < pil_img.height)
+            else Image.Resampling.BICUBIC
+        )
+        return pil_img.resize((max(1, target_w), max(1, target_h)), resampling)
+    except Exception:
+        return None
 
 
 def render_pdf_pages(
@@ -13,8 +107,12 @@ def render_pdf_pages(
     out_dir: Union[str, Path],
     dpi: int = 300,
     pages: list[int] | None = None,
+    *,
+    target_width: int | None = None,
+    max_edge_px: int = DEFAULT_MAX_EDGE_PX,
+    max_megapixels: float = DEFAULT_MAX_MEGAPIXELS,
 ) -> list[Path]:
-    """Render PDF pages to PNG files using pypdfium2 or pdftoppm."""
+    """Render PDF pages to PNG files using pypdfium2 or pdftoppm with pixel bomb safety."""
     src = Path(pdf_path)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -23,19 +121,39 @@ def render_pdf_pages(
     try:
         import pypdfium2 as pdfium  # type: ignore
 
-        doc = pdfium.PdfDocument(str(src))
-        scale = dpi / 72.0
-        total = len(doc)
-        target_pages = pages if pages else list(range(1, total + 1))
-        for page_num in target_pages:
-            if not (1 <= page_num <= total):
-                continue
-            page = doc[page_num - 1]
-            bitmap = page.render(scale=scale)
-            img = bitmap.to_pil()
-            dest = out / f"page-{page_num:03d}.png"
-            img.save(dest)
-            rendered.append(dest)
+        with _PDFIUM_LOCK:
+            doc = pdfium.PdfDocument(str(src))
+            try:
+                total = len(doc)
+                target_pages = pages if pages else list(range(1, total + 1))
+                for page_num in target_pages:
+                    if not (1 <= page_num <= total):
+                        continue
+                    page = doc[page_num - 1]
+                    try:
+                        w_pt, h_pt = page.get_size()
+                        safe_dpi = compute_safe_render_dpi(
+                            w_pt,
+                            h_pt,
+                            dpi=dpi,
+                            target_width=target_width,
+                            max_edge_px=max_edge_px,
+                            max_megapixels=max_megapixels,
+                        )
+                        scale = safe_dpi / 72.0
+                        target_w = max(1, int(round(w_pt * scale)))
+                        target_h = max(1, int(round(h_pt * scale)))
+                        img = _try_smooth_single_scan_image(page, target_w, target_h)
+                        if img is None:
+                            bitmap = page.render(scale=scale)
+                            img = bitmap.to_pil()
+                        dest = out / f"page-{page_num:03d}.png"
+                        img.save(dest)
+                        rendered.append(dest)
+                    finally:
+                        page.close()
+            finally:
+                doc.close()
         return rendered
     except ImportError:
         pass
@@ -105,12 +223,31 @@ def render_pdf_pages(
     )
 
 
+def _grayscale_histogram_percentile(gray_img: Any, percentile: float) -> int:
+    """Compute a grayscale intensity percentile (0..255) directly from a Pillow histogram."""
+    hist = gray_img.histogram()
+    total = sum(hist[:256])
+    if total <= 0:
+        return 255
+    pct = max(0.0, min(100.0, float(percentile)))
+    threshold = (pct / 100.0) * total
+    cumulative = 0
+    for level in range(256):
+        cumulative += hist[level]
+        if cumulative >= threshold:
+            return level
+    return 255
+
+
 def preprocess_scan_image(
     image_path: Union[str, Path],
     out_path: Union[str, Path],
     autocontrast_cutoff: int = 2,
+    *,
+    normalize_background: bool = True,
+    bg_percentile: float = 92.0,
 ) -> Path:
-    """Enhance faint staff lines, beams, and dots on a scan PNG before OMR."""
+    """Enhance faint staff lines, beams, and aged parchment scans before OMR."""
     try:
         from PIL import Image, ImageFilter, ImageOps  # type: ignore
     except ImportError as exc:
@@ -119,6 +256,12 @@ def preprocess_scan_image(
         ) from exc
 
     img = Image.open(image_path).convert("L")
+    if normalize_background:
+        bg_level = _grayscale_histogram_percentile(img, bg_percentile)
+        if 120 <= bg_level < 250:
+            scale = 255.0 / float(bg_level)
+            lut = [min(255, int(round(v * scale))) for v in range(256)]
+            img = img.point(lut)
     img = ImageOps.autocontrast(img, cutoff=max(0, min(10, int(autocontrast_cutoff))))
     img = img.filter(ImageFilter.UnsharpMask(radius=1.2, percent=110, threshold=8))
     dest = Path(out_path)

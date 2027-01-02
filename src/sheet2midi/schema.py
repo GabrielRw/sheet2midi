@@ -299,6 +299,7 @@ class Measure:
     navigation: list[str] = field(default_factory=list)
     implicit_pickup: bool = False
     new_system: bool = False
+    double_barline: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -323,6 +324,8 @@ class Measure:
             d["implicit_pickup"] = True
         if self.new_system:
             d["new_system"] = True
+        if self.double_barline:
+            d["double_barline"] = True
         return d
 
     @classmethod
@@ -342,6 +345,7 @@ class Measure:
             navigation=[str(n) for n in data.get("navigation", [])],
             implicit_pickup=bool(data.get("implicit_pickup", False)),
             new_system=bool(data.get("new_system", False)),
+            double_barline=bool(data.get("double_barline", False)),
         )
 
 

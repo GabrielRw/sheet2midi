@@ -2,6 +2,21 @@
 
 All notable changes to `sheet2midi` are documented in this file.
 
+## 0.7.1 (2027-01-02)
+
+### Added
+
+* Clean room multi part, multi page MusicXML stitcher and structural sanitizer (`src/sheet2midi/ingest/musicxml_sanitize.py`) with exact `math.lcm` divisions scaling, part ID and staff count matching, whole measure rest padding, compound meter preservation across page breaks, repeat and volta cleanup, pickup rest syncing, modal opening time repair, and strict solo score protection.
+* Plain language benchmark report comparing `sheet2midi` against `sheet-music-thing` (`docs/research/03-omr-sanitization-and-stitching-benchmark.md`) and experiment manifest (`experiments/2027-01-02_omr_sanitization_vs_sheet_music_thing.json`).
+* Additive `+` separated `<beats>` parsing, `Measure.double_barline` tracking, and complementary mid piece split measure validation across double barlines and repeat boundaries.
+* Safe width targeted auto DPI scaling (`compute_safe_render_dpi`), PDFium render lock, smooth single scan image resampling (`get_bounds()` with rotation and matrix guards), and gentle percentile paper background normalization in `pdf_render.py`.
+
+### Fixed
+
+* Multi page PDF stitching in both `omr.py` and the live browser app (`web_bridge.py`) now keeps every instrument part across pages instead of dropping Part 2+ after page 1 (recovering 137 lost piano measures and 878 pitched notes on the 3 vintage PDF benchmark scores).
+* Wired `postprocess_homr_musicxml` (including compound duplet `2:3` restoration) into both `run_homr_with_diagnostics` (`homr_instrumented.py`) and the live browser scanner (`homr_browser.py`).
+* Updated `README.md` with plain language explanations across every section.
+
 ## 0.7.0 (2027-01-01)
 
 ### Added

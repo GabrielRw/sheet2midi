@@ -567,9 +567,9 @@ async def recognize_pages_homr_browser(
 
         xml_el = generate_xml(xml_args, voices, "", inherited_times)
         inherited_times = last_time_signatures(xml_el)
-        from .ingest.homr_postprocess import restore_compound_duplets_xml
+        from .ingest.musicxml_sanitize import postprocess_homr_musicxml
 
-        xml_str = restore_compound_duplets_xml(ET.tostring(xml_el, encoding="unicode", xml_declaration=True))
+        xml_str = postprocess_homr_musicxml(ET.tostring(xml_el, encoding="unicode", xml_declaration=True))
         xml_pages.append(xml_str)
 
     return xml_pages

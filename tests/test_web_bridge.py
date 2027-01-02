@@ -159,6 +159,38 @@ class TestWebBridge(unittest.TestCase):
         untitled = convert_musicxml_pages_for_web("charlier_solo.jpg", [untitled_xml])
         self.assertEqual(untitled["title"], "charlier_solo")
 
+    def test_convert_musicxml_pages_preserves_multiple_parts(self) -> None:
+        two_part_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<score-partwise version="4.0">'
+            '<part-list>'
+            '<score-part id="P1"><part-name>Voice</part-name></score-part>'
+            '<score-part id="P2"><part-name>Piano</part-name></score-part>'
+            '</part-list>'
+            '<part id="P1"><measure number="1">'
+            '<attributes><divisions>1</divisions>'
+            '<time><beats>4</beats><beat-type>4</beat-type></time>'
+            '<clef><sign>G</sign><line>2</line></clef></attributes>'
+            '<note><pitch><step>E</step><octave>4</octave></pitch>'
+            '<duration>4</duration><type>whole</type></note>'
+            '</measure></part>'
+            '<part id="P2"><measure number="1">'
+            '<attributes><divisions>1</divisions>'
+            '<time><beats>4</beats><beat-type>4</beat-type></time>'
+            '<clef><sign>F</sign><line>4</line></clef></attributes>'
+            '<note><pitch><step>C</step><octave>3</octave></pitch>'
+            '<duration>4</duration><type>whole</type></note>'
+            '</measure></part>'
+            '</score-partwise>'
+        )
+        merged = convert_musicxml_pages_for_web("song.pdf", [two_part_xml, two_part_xml])
+        self.assertEqual(merged["parts_count"], 2)
+        self.assertEqual(merged["measure_count"], 2)
+        self.assertEqual(merged["note_count"], 4)
+        self.assertTrue(merged["validation"]["ok"])
+        midi_bytes = base64.b64decode(merged["midi_b64"])
+        self.assertEqual(verify_midi(parse_midi(midi_bytes)), [])
+
 
 if __name__ == "__main__":
     unittest.main()

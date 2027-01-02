@@ -1,0 +1,115 @@
+{
+  "experiment_id": "2027-01-02_omr_sanitization_vs_sheet_music_thing",
+  "date": "2027-01-02",
+  "model_version": "sheet2midi-0.7.1-homr-sanitize-v2",
+  "base_model": "homr-onnx-fp16w",
+  "dataset": "5 real scanned scores (11 cached raw homr pages: after-the-ball.pdf p2-4, bedelia.pdf p1-3, by-the-light-of-the-silvery-moon.pdf p3-5, Charlier Solo de Concours JPG, Brandt Concertpiece No. 2 PDF p1)",
+  "splits": {
+    "vintage_multipage_pdf": {
+      "scores": 3,
+      "pages": 9
+    },
+    "solo_brass": {
+      "scores": 2,
+      "pages": 2
+    }
+  },
+  "seed": 0,
+  "hyperparameters": {
+    "clean_room_implementation": true,
+    "competitor_license": "MITNC-1.1 (never copied; architectural audit only)",
+    "stitching": "MusicXML multi part stitching with math.lcm divisions scaling and strict solo protection",
+    "sanitizer": "attribute merge and ordering, stale multiple rest stripping, empty measure folding, repeat and volta normalization, pickup rest sync, modal opening time repair, compound duplet restoration",
+    "validator": "complementary partial measures allowed across double barline, repeat, or section break"
+  },
+  "metrics": {
+    "overall": {
+      "sheet2midi_before": {
+        "parse_success": "5/5",
+        "stitch_success": "3/3",
+        "total_measures": 307,
+        "valid_beat_sum_rate": 0.9251,
+        "beat_sum_errors": 37,
+        "pitched_notes": 1214,
+        "midi_notes": 1560,
+        "midi_verify": "5/5",
+        "wall_ms": 80.56
+      },
+      "sheet2midi_after": {
+        "parse_success": "5/5",
+        "stitch_success": "3/3",
+        "total_measures": 444,
+        "valid_beat_sum_rate": 0.9302,
+        "beat_sum_errors": 51,
+        "pitched_notes": 2092,
+        "midi_notes": 3566,
+        "midi_verify": "5/5",
+        "wall_ms": 133.74
+      },
+      "sheet_music_thing_same_validator": {
+        "parse_success": "5/5",
+        "stitch_success": "3/3",
+        "total_measures": 461,
+        "valid_beat_sum_rate": 0.9089,
+        "beat_sum_errors": 80,
+        "pitched_notes": 2039,
+        "midi_notes": 3751,
+        "midi_verify": "5/5",
+        "wall_ms": 86.46
+      }
+    },
+    "vintage_pdf": {
+      "sheet2midi_before": {
+        "total_measures": 253,
+        "valid_beat_sum_rate": 0.9407,
+        "beat_sum_errors": 24,
+        "pitched_notes": 780
+      },
+      "sheet2midi_after": {
+        "total_measures": 390,
+        "valid_beat_sum_rate": 0.941,
+        "beat_sum_errors": 38,
+        "pitched_notes": 1658
+      },
+      "sheet_music_thing_same_validator": {
+        "total_measures": 390,
+        "valid_beat_sum_rate": 0.9282,
+        "beat_sum_errors": 61,
+        "pitched_notes": 1658
+      }
+    },
+    "solo_brass": {
+      "sheet2midi_before": {
+        "total_measures": 54,
+        "valid_beat_sum_rate": 0.8519,
+        "beat_sum_errors": 13,
+        "pitched_notes": 434
+      },
+      "sheet2midi_after": {
+        "total_measures": 54,
+        "valid_beat_sum_rate": 0.8519,
+        "beat_sum_errors": 13,
+        "pitched_notes": 434
+      },
+      "sheet_music_thing_same_validator": {
+        "total_measures": 71,
+        "valid_beat_sum_rate": 0.8028,
+        "beat_sum_errors": 19,
+        "pitched_notes": 381
+      }
+    }
+  },
+  "reproduction_command": ".venv/bin/python /tmp/smt_compare/run_benchmark.py --tag after --out /tmp/smt_compare/after_comparison.json",
+  "artifacts": [
+    "src/sheet2midi/ingest/musicxml_sanitize.py",
+    "src/sheet2midi/ingest/omr.py",
+    "src/sheet2midi/ingest/homr_instrumented.py",
+    "src/sheet2midi/ingest/pdf_render.py",
+    "src/sheet2midi/homr_browser.py",
+    "src/sheet2midi/web_bridge.py",
+    "src/sheet2midi/verify/validator.py",
+    "docs/research/03-omr-sanitization-and-stitching-benchmark.md",
+    "tests/test_musicxml_sanitize.py"
+  ],
+  "notes": "Controlled clean room comparison using identical cached raw homr page outputs for both pipelines. Restored all 137 previously dropped Part 2 Piano measures (878 pitched notes) on multi page vintage PDFs while avoiding sheet-music-thing's false part split on solo brass Charlier. Both pipelines evaluated with the updated v0.7.1 validator for apples to apples comparison."
+}

@@ -297,7 +297,8 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                         beats_text = time_el.findtext("beats")
                         beat_type_text = time_el.findtext("beat-type")
                         if beats_text and beat_type_text:
-                            num = int(beats_text.strip().split("+")[0])
+                            beat_tokens = [tok.strip() for tok in beats_text.strip().split("+") if tok.strip()]
+                            num = sum(int(tok) for tok in beat_tokens) if beat_tokens else 4
                             den = int(beat_type_text.strip())
                             sym = time_el.get("symbol")
                             measure.time_signature = TimeSignature(numerator=num, denominator=den, symbol=sym)
@@ -478,6 +479,10 @@ def load_musicxml(path: Union[str, Path]) -> ScoreIR:
                             )
 
                 elif tag == "barline":
+                    loc = (child.get("location") or "right").strip().lower()
+                    bar_style = (child.findtext("bar-style") or "").strip().lower()
+                    if loc == "right" and bar_style in ("light-light", "light-heavy", "heavy-light", "heavy-heavy"):
+                        measure.double_barline = True
                     rep = child.find("repeat")
                     if rep is not None:
                         direction = (rep.get("direction") or "").lower()
